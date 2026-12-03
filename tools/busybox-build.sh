@@ -19,7 +19,7 @@
 # Load-to-Ram, or the kernel would copy the text into RAM even from the
 # initramfs where it could map it in place: the build fails if they do.
 #
-# Printed at the end:
+# Printed at the end (and kept in build/busybox/report.txt for tools/shell-test.sh):
 #   text / data / bss      from the ELF elf2flt leaves behind (.gdb)
 #   per-process RAM        data + bss + stack: one contiguous power-of-two
 #                          block per running process (binfmt_flat), and the
@@ -130,6 +130,7 @@ report() { # dir, label -> prints the lines, sets r_text and r_block
     $((be - ds)) "$st" "$per" $((block / 1024)) "$order"
   r_text=$text r_block=$block
 }
+{
 report "$out" "busybox"
 text=$r_text block=$r_block
 if [ -n "$compare" ]; then
@@ -144,3 +145,4 @@ if [ $need -le $avail ]; then
 else
   printf 'ext2 paper check: 3 x %d text + 3 x %d block + 200 KB = %d KB > 1440 KB MemAvailable: fails on paper\n' "$text" "$block" $((need / 1024))
 fi
+} | tee "$out/report.txt"

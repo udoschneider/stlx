@@ -25,6 +25,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/klog.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
@@ -136,6 +137,14 @@ int main(void)
 		con = fd;
 	if (mount("proc", "/proc", "proc", 0, NULL) < 0 && errno != EBUSY)
 		say("mount /proc: ", strerror(errno));
+	/*
+	 * Kernel messages below KERN_ERR stay off the screen from here on, as
+	 * BusyBox's "dmesg -n 4" does in the initramfs variant's inittab: a
+	 * printk drawn on the console while a key arrives loses an ACIA byte
+	 * (the console item's known limit), and the first such message,
+	 * "random: crng init done", is fed by the user's first keystrokes.
+	 */
+	klogctl(8, NULL, 4);
 	report_uptime();
 	sigaction(SIGUSR2, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);

@@ -61,12 +61,16 @@ nodes='/dev/console c 5 1
 if [ "$mode" = xip ]; then
   [ -x "$gen" ] || { echo "missing $gen (tools/kbuild.sh)" >&2; exit 2; }
   # the inittab: /proc first (hush re-executes itself through /proc/self/exe),
+  # then kernel messages below KERN_ERR kept off the screen (a printk drawn
+  # on the console while a key arrives loses an ACIA byte, see the item; the
+  # first one is "random: crng init done", fed by the first keystrokes),
   # the ACSI partition on /root, the time since boot on /dev/console (the
   # NatFeats log in Hatari) for the boot-to-prompt number, then the shell on
   # the screen as a login shell (reads /etc/profile), started again when it
   # exits. poweroff/reboot/halt signal init, which runs the shutdown lines.
   cat > "$dir/inittab" <<'TAB'
 ::sysinit:/bin/mount -t proc proc /proc
+::sysinit:/bin/dmesg -n 4
 ::sysinit:/bin/mount -t ext2 -o rw /dev/acsi0p2 /root
 ::sysinit:/bin/echo stlx init: uptime at init
 ::sysinit:/bin/cat /proc/uptime
