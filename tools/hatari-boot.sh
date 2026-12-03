@@ -18,9 +18,11 @@
 # How the kernel gets in: Hatari starts EmuTOS; a conditional breakpoint
 # fires after a few frames and the debugger loads the kernel binary at its
 # link address, points PC at it with the supervisor bit set and interrupts
-# off, and continues. The kernel takes over the machine from there. This is
-# the throwaway loading path of the first-boot milestone; the TOS-side
-# .TTP loader is its own backlog item.
+# off, and continues. The kernel takes over the machine from there, without
+# a loader handoff (docs/boot-handoff.md), so it runs on its compiled-in RAM
+# size and command line. This is the first-boot milestone's loading path,
+# kept as the check that the kernel still boots without a loader; the real
+# path is tools/hatari-ttp-boot.sh through LINUX.TTP.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 kernel=$here/build/kbuild-st/vmlinux.bin

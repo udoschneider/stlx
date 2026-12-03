@@ -1,0 +1,168 @@
+#!/bin/bash
+# Boot the Atari ST kernel through LINUX.TTP in headless Hatari and check
+# that the kernel came up with the command line it was given.
+#
+# Usage: tools/hatari-ttp-boot.sh [options] [-- <kernel command line>]
+#   -k FILE   kernel binary (default build/kbuild-st/vmlinux.bin)
+#   -t FILE   the loader (default build/loader/LINUX.TTP)
+#   -i FILE   initramfs cpio handed over as initrd= (default: none)
+#   -d DIR    boot directory, filled with LINUX.TTP, VMLINUX.BIN and
+#             INITRD.CPI and exposed as drive C (default build/boot)
+#   -A        boot from an ACSI image instead: DIR.img, an Atari-partitioned
+#             image with one FAT partition made from DIR by atari-hd-image,
+#             plus an EMUDESK.INF whose autostart line starts the loader
+#   -o OPTS   loader options placed before "--" (e.g. "cpu=16 cache=on")
+#   -x TEXT   expect the loader to refuse: exit 0 when it prints TEXT and
+#             no kernel banner follows
+#   -n VBLS   give up after this many frames (default 4000; mono is 71 Hz)
+#   -s FILE   PNG screenshot of the ST screen two frames before the budget ends
+#   -l FILE   keep the full Hatari log here (default: temp file, shown on failure)
+#   -m MACH   Hatari machine (default megaste), -c CLOCK (16), -r RAM MB (4)
+# The kernel command line defaults to "console=nfcon debug=nfcon".
+#
+# Exit status: 0 the banner and "Kernel command line: <given line>" appeared
+# (or, with -x, the loader refused as expected); 1 no banner within the
+# budget; 2 usage or setup error; 3 the kernel panicked after the banner;
+# 4 the banner appeared but the command line the kernel printed is not the
+# one given; 5 the loader printed an error instead of booting (or, with -x,
+# did not refuse).
+#
+# How it works: from the GEMDOS drive, Hatari autostarts C:\LINUX.TTP
+# through a virtual desktop INF file (--auto); from the ACSI image, where
+# Hatari's GEMDOS emulation is off and EmuTOS reads the partition with its
+# own ACSI driver, the image carries a real EMUDESK.INF with the same
+# autostart line. TOS starts the program with an empty command line, so, as
+# hatari-prg-args does, a chain of debugger breakpoints waits for the Pexec
+# and writes the arguments into the program's basepage (126 characters at
+# most). The TOS console goes to stdout (--conout 2), the kernel's NatFeats
+# console to stderr; both land in the log. When /init powers off, Hatari
+# exits.
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+kernel=$here/build/kbuild-st/vmlinux.bin
+ttp=$here/build/loader/LINUX.TTP
+initrd=
+dir=$here/build/boot
+acsi=
+opts=
+expect=
+vbls=4000
+shot=
+log=
+machine=megaste clock=16 ram=4
+while getopts "k:t:i:d:Ao:x:n:s:l:m:c:r:h" opt; do
+  case $opt in
+    k) kernel=$OPTARG ;; t) ttp=$OPTARG ;; i) initrd=$OPTARG ;; d) dir=$OPTARG ;;
+    A) acsi=1 ;; o) opts=$OPTARG ;; x) expect=$OPTARG ;; n) vbls=$OPTARG ;;
+    s) shot=$OPTARG ;; l) log=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;;
+    r) ram=$OPTARG ;;
+    h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
+    *) exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+cmdline=${*:-console=nfcon debug=nfcon}
+
+[ -f "$kernel" ] || { echo "no kernel at $kernel (run tools/kbuild.sh)" >&2; exit 2; }
+[ -f "$ttp" ] || { echo "no loader at $ttp (run tools/ttpbuild.sh)" >&2; exit 2; }
+[ -z "$initrd" ] || [ -f "$initrd" ] || { echo "no initrd at $initrd" >&2; exit 2; }
+tos=${EMUTOS:-$here/build/emutos/etos256uk.img}
+[ -f "$tos" ] || "$here/tools/fetch-emutos.sh" >/dev/null || exit 2
+
+# the boot directory: what a user would copy onto a TOS medium
+mkdir -p "$dir" || exit 2
+cp -f "$ttp" "$dir/LINUX.TTP" && cp -f "$kernel" "$dir/VMLINUX.BIN" || exit 2
+rm -f "$dir/INITRD.CPI"
+args="kernel=VMLINUX.BIN"
+if [ -n "$initrd" ]; then
+  cp -f "$initrd" "$dir/INITRD.CPI" || exit 2
+  args="$args initrd=INITRD.CPI"
+fi
+[ -z "$opts" ] || args="$args $opts"
+args="$args -- $cmdline"
+if [ ${#args} -gt 126 ]; then
+  echo "loader arguments are ${#args} characters; TOS passes at most 126: $args" >&2
+  exit 2
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+[ -n "$log" ] || log=$work/hatari.log
+: > "$log"
+
+medium=(--harddrive "$dir" --auto 'C:\LINUX.TTP')
+if [ -n "$acsi" ]; then
+  # one FAT partition on an Atari partition table (8 MB is the smallest),
+  # holding the boot directory and EmuTOS's desktop file with an autostart
+  img=${dir%/}.img
+  size=$(( ($(du -sm "$dir" | cut -f1) + 2) * 2 ))
+  [ "$size" -ge 8 ] || size=8
+  rm -f "$img"
+  mkdir "$work/image" && cp "$dir"/* "$work/image/" || exit 2
+  printf '#Z 01 C:\\LINUX.TTP@\r\n' > "$work/image/EMUDESK.INF"
+  atari-hd-image "$size" "$img" STLX "$work/image" > "$work/hdimage.log" 2>&1 || {
+    echo "atari-hd-image failed:" >&2; cat "$work/hdimage.log" >&2; exit 2; }
+  medium=(--acsi "0=$img")
+fi
+
+# the argument injection, after hatari-prg-args
+printf '%s' "$args" > "$work/args"
+printf '\0' >> "$work/args"
+cat > "$work/pexec.ini" <<INI
+b GemdosOpcode = 0x4B && OsCallParam = 0x0 :once :quiet :trace :file $work/start.ini
+INI
+cat > "$work/start.ini" <<INI
+b pc = text :once :trace :quiet :file $work/basepage.ini
+INI
+cat > "$work/basepage.ini" <<INI
+setopt dec
+w "basepage+0x80" ${#args}
+l $work/args "basepage+0x81"
+INI
+if [ -n "$shot" ]; then
+  printf 'screenshot %s\nc\n' "$(readlink -f "$shot")" > "$work/shot.ini"
+  echo "b VBL > $((vbls - 2)) :once :file $work/shot.ini" >> "$work/pexec.ini"
+fi
+
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+  hatari --machine "$machine" --cpuclock "$clock" --memsize "$ram" --monitor mono \
+    --tos "$tos" "${medium[@]}" --conout 2 \
+    --natfeats on --fast-forward on --statusbar off --confirm-quit off \
+    --run-vbls "$vbls" --parse "$work/pexec.ini" >> "$log" 2>&1 </dev/null
+status=$?
+
+grep -E "^LINUX\.TTP:" "$log"
+if [ -n "$expect" ]; then
+  if grep -q "Linux version" "$log"; then
+    echo "the loader booted the kernel; expected it to refuse with: $expect" >&2
+    exit 5
+  fi
+  if grep -qF "LINUX.TTP: $expect" "$log"; then
+    exit 0
+  fi
+  echo "the loader did not print '$expect'; log tail:" >&2
+  grep -v "^WARN : Bus Error reading" "$log" | tail -n 20 >&2
+  exit 5
+fi
+
+if grep -q "Linux version" "$log"; then
+  grep -E "Linux version|atarist:|Kernel command line|stlx init:|Memory:|Kernel panic|MemTotal|MemFree|initrd|Unpacking" "$log" |
+    grep -v "^LINUX\.TTP:"
+  if grep -q "Kernel panic" "$log"; then
+    echo "kernel panicked; log tail:" >&2
+    grep -v "^WARN : Bus Error reading" "$log" | tail -n 40 >&2
+    exit 3
+  fi
+  if ! grep -qF "Kernel command line: $cmdline" "$log"; then
+    echo "the kernel's command line is not the one given ($cmdline)" >&2
+    exit 4
+  fi
+  exit 0
+fi
+if grep -q "^LINUX\.TTP: " "$log" && ! grep -q "^LINUX\.TTP: RAM " "$log"; then
+  echo "the loader stopped before the jump (hatari exit $status)" >&2
+  exit 5
+fi
+echo "no kernel banner within $vbls frames (hatari exit $status); log tail:" >&2
+grep -v "^WARN : Bus Error reading" "$log" | tail -n 30 >&2
+exit 1
