@@ -7,10 +7,14 @@
 #   -b MB     size of the FAT boot partition (default 8; 8 is the smallest
 #             size the FAT16 recipe below is known to work with on TOS)
 #   -r MB     size of the ext2 root partition (default 8)
+#   -n FILE   device nodes to create on the root partition, one per line:
+#             "/dev/name c|b major minor" (tools/mkroot.sh writes such a
+#             list); /dev/console is always created
 #   -v        show the partition table that was written
 # BOOTDIR is copied onto the boot partition as is (8.3 upper-case names, so
 # put LINUX.TTP, VMLINUX.BIN and, for autostart, an EMUDESK.INF there);
-# ROOTDIR becomes the root partition's content, plus /dev/console.
+# ROOTDIR becomes the root partition's content, plus the device nodes, made
+# with debugfs so no root privileges are needed.
 #
 # Layout, in 512-byte sectors: sector 0 is the root sector with hd_siz at
 # 0x1c2 and the four partition entries at 0x1c6 (flag, 3-byte id, start,
@@ -21,16 +25,16 @@
 # atari-hd-image's TOS-compatible FAT16 recipe (mkdosfs -A, 2 sectors per
 # cluster, sector count aligned to mtools' track size).
 set -euo pipefail
-boot_mb=8 root_mb=8 verbose=
-while getopts "b:r:vh" opt; do
+boot_mb=8 root_mb=8 verbose= nodes=
+while getopts "b:r:n:vh" opt; do
   case $opt in
-    b) boot_mb=$OPTARG ;; r) root_mb=$OPTARG ;; v) verbose=1 ;;
+    b) boot_mb=$OPTARG ;; r) root_mb=$OPTARG ;; v) verbose=1 ;; n) nodes=$OPTARG ;;
     h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
     *) exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
-[ $# -eq 3 ] || { echo "usage: $0 [-b MB] [-r MB] [-v] IMAGE BOOTDIR ROOTDIR" >&2; exit 2; }
+[ $# -eq 3 ] || { echo "usage: $0 [-b MB] [-r MB] [-n NODES] [-v] IMAGE BOOTDIR ROOTDIR" >&2; exit 2; }
 img=$1 bootdir=$2 rootdir=$3
 [ -d "$bootdir" ] || { echo "no boot directory $bootdir" >&2; exit 2; }
 [ -d "$rootdir" ] || { echo "no root directory $rootdir" >&2; exit 2; }
@@ -75,8 +79,27 @@ dd if="$work/boot.fat" of="$img" bs=512 seek=1 conv=notrunc status=none
 # the ext2 root partition, populated from ROOTDIR without root privileges
 mke2fs -q -F -t ext2 -b 1024 -L stlxroot -d "$rootdir" -E root_owner=0:0 \
   "$work/root.ext2" $((root_sectors / 2))
-debugfs -w -R "mkdir dev" "$work/root.ext2" > /dev/null 2>&1 || true
-debugfs -w -R "mknod dev/console c 5 1" "$work/root.ext2" > /dev/null
+# mke2fs -d keeps the host's uid and gid on every copied entry (root_owner
+# applies to the root inode only), so hand them all to root here; debugfs's
+# mknod takes a name in its working directory, not a path (a "mknod
+# dev/console" makes a root entry called "dev/console"), hence the cd.
+[ -d "$rootdir/dev" ] || debugfs -w -R "mkdir dev" "$work/root.ext2" > /dev/null 2>&1
+{
+  (cd "$rootdir" && find . -mindepth 1 -printf '/%P\n') | while read -r p; do
+    printf 'sif "%s" uid 0\nsif "%s" gid 0\n' "$p" "$p"
+  done
+  echo "cd dev"
+  echo "mknod console c 5 1"
+  [ -z "$nodes" ] || while read -r p type maj min; do
+    case "$p" in ""|"#"*|/dev/console) continue ;; esac
+    echo "mknod ${p#/dev/} $type $maj $min"
+  done < "$nodes"
+} > "$work/mknod.cmds"
+debugfs -w -f "$work/mknod.cmds" "$work/root.ext2" > "$work/debugfs.log" 2>&1 ||
+  { cat "$work/debugfs.log" >&2; exit 1; }
+if grep -qi "not found\|error\|usage" "$work/debugfs.log"; then
+  grep -i "not found\|error\|usage" "$work/debugfs.log" >&2; exit 1
+fi
 dd if="$work/root.ext2" of="$img" bs=512 seek="$boot_sectors" conv=notrunc status=none
 
 if [ -n "$verbose" ]; then
