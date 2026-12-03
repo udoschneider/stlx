@@ -1,0 +1,623 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Thu, 3 Dec 2026 17:21:57 +0000
+Subject: [PATCH] m68k: atarist: ACSI hard disk driver on the ST DMA chip
+
+Mainline has had no ACSI driver since drivers/block/acsi.c was removed in
+2007; atari_scsi.c is the NCR5380 driver of the TT and Falcon. This adds a
+polled, bio-based block driver for the ACSI port of the ST, STE and Mega
+STE: TEST UNIT READY / INQUIRY / READ CAPACITY to find disks on the eight
+targets, READ(6) and WRITE(6) for the data, REQUEST SENSE after a bad
+status, following the command sequence of EmuTOS bios/acsi.c (FIFO clear by
+toggling the direction bit, A1 low on the first byte, 0x1f marker for
+opcodes above 0x1e, two word writes instead of one long write on the STE
+and Mega STE). Disks are /dev/acsi<target>, partitions /dev/acsi<t>p<n>
+(major 28, the old ACSI major), and the Atari partition parser reads the
+AHDI root sector.
+
+A bio-based driver instead of a SCSI host because the SCSI core plus sd
+measured 112 KB more than the block layer alone on this 4 MB machine; the
+driver itself is 2.8 KB of text. Polled because the interrupt line is the
+byte handshake as well as the completion signal; MagiC's wait_ACSI does
+the same busy wait on GPIP 5 when it cannot sleep.
+
+The DMA chip registers go into <asm/atarist.h>, config.c keeps the _MCH
+cookie from the loader handoff (the block itself does not survive boot),
+and atarist_defconfig gains the block layer, the Atari partition table,
+the driver and ext2 (16 KB smaller than FAT with its NLS tables, and no
+codepage question for a root filesystem).
+---
+ arch/m68k/68000/atarist/config.c    |   4 +
+ arch/m68k/configs/atarist_defconfig |  10 +-
+ arch/m68k/include/asm/atarist.h     |  40 +++
+ drivers/block/Kconfig               |  10 +
+ drivers/block/Makefile              |   1 +
+ drivers/block/atari_acsi.c          | 439 ++++++++++++++++++++++++++++
+ 6 files changed, 503 insertions(+), 1 deletion(-)
+ create mode 100644 drivers/block/atari_acsi.c
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index c0860eb3d..b29918f66 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -118,6 +118,9 @@ static void atarist_reset(void)
+  * this returns. Without a loader (Hatari's loadbin) the configuration's
+  * RAM size and CONFIG_BOOTPARAM_STRING stay in force.
+  */
++/* The _MCH cookie, kept because the handoff block does not survive boot. */
++unsigned long atarist_machine;
++
+ static void __init atarist_handoff_init(char *command, int len)
+ {
+ 	struct atarist_handoff *h = atarist_handoff;
+@@ -128,6 +131,7 @@ static void __init atarist_handoff_init(char *command, int len)
+ 		return;
+ 	}
+ 
++	atarist_machine = h->machine;
+ 	if (h->cmdline)
+ 		strscpy(command, (const char *)h->cmdline, len);
+ 
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+index 00b1f1daa..254d0d171 100644
+--- a/arch/m68k/configs/atarist_defconfig
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -36,13 +36,20 @@ CONFIG_VECTORBASE=0x0
+ CONFIG_KERNELBASE=0x1000
+ CONFIG_NATFEAT=y
+ CONFIG_NFCON=y
+-# CONFIG_BLOCK is not set
++# CONFIG_BLOCK_LEGACY_AUTOLOAD is not set
++CONFIG_PARTITION_ADVANCED=y
++CONFIG_ATARI_PARTITION=y
++# CONFIG_MSDOS_PARTITION is not set
++# CONFIG_EFI_PARTITION is not set
++# CONFIG_MQ_IOSCHED_DEADLINE is not set
++# CONFIG_MQ_IOSCHED_KYBER is not set
+ # CONFIG_BINFMT_ELF_FDPIC is not set
+ CONFIG_BINFMT_FLAT=y
+ # CONFIG_COREDUMP is not set
+ CONFIG_SLUB_TINY=y
+ # CONFIG_VM_EVENT_COUNTERS is not set
+ # CONFIG_FW_LOADER is not set
++CONFIG_BLK_DEV_ATARI_ACSI=y
+ # CONFIG_INPUT is not set
+ # CONFIG_SERIO is not set
+ # CONFIG_VT is not set
+@@ -51,6 +58,7 @@ CONFIG_SLUB_TINY=y
+ # CONFIG_HW_RANDOM is not set
+ # CONFIG_DEVMEM is not set
+ # CONFIG_DNOTIFY is not set
++CONFIG_EXT2_FS=y
+ # CONFIG_INOTIFY_USER is not set
+ CONFIG_PROC_FS=y
+ # CONFIG_SYSCTL is not set
+diff --git a/arch/m68k/include/asm/atarist.h b/arch/m68k/include/asm/atarist.h
+index 74edcf075..e2dfbc0a0 100644
+--- a/arch/m68k/include/asm/atarist.h
++++ b/arch/m68k/include/asm/atarist.h
+@@ -83,6 +83,46 @@
+ #define IRQ_ATARIST_MFP_FIRST	IRQ_ATARIST_MFP(0)
+ #define IRQ_ATARIST_MFP_LAST	IRQ_ATARIST_MFP(15)
+ 
++/*
++ * The ST DMA chip (C025913 and successors), shared by the floppy controller
++ * and the ACSI port. Word registers at even addresses; the three address
++ * bytes at odd ones. Writing the mode register selects what the data
++ * register means (FDC/ACSI register or sector count), which chip the data
++ * goes to, the direction, and whether DMA runs. Bit names follow the
++ * "Atari ACSI/DMA Integration Guide" and EmuTOS bios/dma.h.
++ */
++#define ST_REG16(addr)	(*(volatile u16 *)(addr))
++#define ST_REG32(addr)	(*(volatile u32 *)(addr))
++
++#define DMA_DATA	ST_REG16(0xffff8604)	/* FDC/ACSI data, or sector count */
++#define DMA_MODE	ST_REG16(0xffff8606)	/* write: mode */
++#define DMA_STATUS	ST_REG16(0xffff8606)	/* read: status */
++#define DMA_DATA_MODE	ST_REG32(0xffff8604)	/* data and mode in one access */
++#define DMA_ADDR_HIGH	ST_REG8(0xffff8609)
++#define DMA_ADDR_MID	ST_REG8(0xffff860b)
++#define DMA_ADDR_LOW	ST_REG8(0xffff860d)
++
++#define DMA_MODE_NOT_NEWCDB	0x0002	/* ACSI A1: 0 marks the first byte of a command */
++#define DMA_MODE_A0		0x0002	/* FDC register select lines */
++#define DMA_MODE_A1		0x0004
++#define DMA_MODE_HDC		0x0008	/* chip select: 1 ACSI port, 0 FDC */
++#define DMA_MODE_SCREG		0x0010	/* data register is the sector count */
++#define DMA_MODE_FDC_DRQ	0x0080	/* DMA requests from the FDC (1) or the ACSI port (0) */
++#define DMA_MODE_WRITE		0x0100	/* direction: RAM to device */
++
++#define DMA_STATUS_OK		0x0001	/* 0: DMA error */
++#define DMA_STATUS_SCNOT0	0x0002	/* sector count not zero */
++#define DMA_STATUS_DRQ		0x0004
++
++/* MFP GPIP bit 5, low while the FDC or an ACSI device requests service */
++#define MFP_GPIP_FDC_IRQ	0x20
++
++/* _MCH cookie from the loader handoff, 0 (ST) when there was none */
++#define ATARIST_MCH_ST		0x00000
++#define ATARIST_MCH_STE		0x10000
++#define ATARIST_MCH_MEGASTE	0x10010
++extern unsigned long atarist_machine;
++
+ /* TOS system variables that survive into the kernel (not touched by it) */
+ #define TOS_SYSBASE	(*(volatile unsigned long *)0x4f2)
+ 
+diff --git a/drivers/block/Kconfig b/drivers/block/Kconfig
+index 858320b6e..c3d2c5db9 100644
+--- a/drivers/block/Kconfig
++++ b/drivers/block/Kconfig
+@@ -72,6 +72,16 @@ config BLK_DEV_SWIM
+ 	  You should select this option if you want floppy support
+ 	  and you don't have a II, IIfx, Q900, Q950 or AV series.
+ 
++config BLK_DEV_ATARI_ACSI
++	bool "Atari ST ACSI hard disk support"
++	depends on ATARI_ST
++	help
++	  Hard disks on the ACSI port of the Atari ST, STE and Mega STE (the
++	  Mega STE's internal disk included), driven through the ST DMA chip
++	  with polled transfers. Devices appear as /dev/acsi<target> with
++	  partitions /dev/acsi<target>p<n>; the Atari partition table parser
++	  (ATARI_PARTITION) reads the AHDI root sector.
++
+ config AMIGA_Z2RAM
+ 	tristate "Amiga Zorro II ramdisk support"
+ 	depends on ZORRO
+diff --git a/drivers/block/Makefile b/drivers/block/Makefile
+index 2d8096eb8..84a2634df 100644
+--- a/drivers/block/Makefile
++++ b/drivers/block/Makefile
+@@ -17,6 +17,7 @@ obj-$(CONFIG_PS3_DISK)		+= ps3disk.o
+ obj-$(CONFIG_PS3_VRAM)		+= ps3vram.o
+ obj-$(CONFIG_ATARI_FLOPPY)	+= ataflop.o
+ obj-$(CONFIG_AMIGA_Z2RAM)	+= z2ram.o
++obj-$(CONFIG_BLK_DEV_ATARI_ACSI)	+= atari_acsi.o
+ obj-$(CONFIG_N64CART)		+= n64cart.o
+ obj-$(CONFIG_BLK_DEV_RAM)	+= brd.o
+ obj-$(CONFIG_BLK_DEV_LOOP)	+= loop.o
+diff --git a/drivers/block/atari_acsi.c b/drivers/block/atari_acsi.c
+new file mode 100644
+index 000000000..8538ad170
+--- /dev/null
++++ b/drivers/block/atari_acsi.c
+@@ -0,0 +1,439 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Atari ST ACSI hard disk driver: polled transfers through the ST DMA chip.
++ *
++ * ACSI (Atari Computer System Interface) is a 6-byte-command subset of SCSI
++ * on the DMA port of every ST, STE and Mega STE, where the internal hard
++ * disk is an ACSI device too. Modern devices (ACSI2STM, UltraSatan, Hatari's
++ * emulation) understand the SCSI commands used here: TEST UNIT READY,
++ * INQUIRY, REQUEST SENSE, READ CAPACITY, READ(6) and WRITE(6).
++ *
++ * How a command goes out (EmuTOS bios/acsi.c, the "Atari ACSI/DMA
++ * Integration Guide", and the 2.6.21 drivers/block/acsi.c that mainline
++ * dropped in 2007): the DMA address and the sector count are set first,
++ * then each command byte is written to the data register with the mode
++ * register selecting the ACSI port; the device acknowledges every byte by
++ * pulling the interrupt line (MFP GPIP 5, shared with the floppy controller)
++ * low. The last byte goes out with DMA enabled, the device transfers the
++ * data, raises the line once more, and the status byte is read from the
++ * data register. The first command byte carries the target in its top three
++ * bits and is written with A1 low; opcodes above 0x1e cannot fit beside the
++ * target and are sent behind a 0x1f marker byte (the ICD convention).
++ *
++ * Polled, not interrupt driven: the interrupt line is the command handshake
++ * as well as the completion signal, so an interrupt handler would have to
++ * be switched on and off around every byte, and the floppy driver that
++ * would share the line (via stdma on the MMU Ataris) does not exist here.
++ * A mutex serialises all use of the chip.
++ *
++ * Why a bio-based block driver and not a SCSI host: on this 4 MB machine
++ * the SCSI core plus sd cost 112 KB more than the block layer alone, for
++ * a bus that can only ever carry a disk.
++ *
++ * Known limits: READ(6)/WRITE(6) address 21 bits, so 1 GB of a bigger
++ * device is used; one transfer is at most 255 sectors; buffers must be on
++ * even addresses (the DMA chip moves words), which the page cache gives.
++ * On the Mega STE the external cache is not snooped by the DMA; Hatari
++ * flushes it on every ACSI transfer, the real machine has not been tested.
++ */
++
++#define pr_fmt(fmt) "acsi: " fmt
++
++#include <linux/bio.h>
++#include <linux/blkdev.h>
++#include <linux/init.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/major.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/unaligned.h>
++#include <asm/io.h>
++#include <asm/atarist.h>
++
++#define ACSI_TARGETS		8
++#define ACSI_MINORS		16
++#define ACSI_SECTOR_SIZE	512
++#define ACSI_MAX_SECTORS	255	/* one READ(6)/WRITE(6) */
++#define ACSI_MAX_LBA		0x1fffff
++#define ACSI_CMD_TIMEOUT	(HZ / 10 + 1)	/* per command byte */
++#define ACSI_DATA_TIMEOUT	(3 * HZ)	/* the transfer itself */
++#define ACSI_RETRIES		2
++
++/* SCSI opcodes */
++#define TEST_UNIT_READY		0x00
++#define REQUEST_SENSE		0x03
++#define READ_6			0x08
++#define WRITE_6			0x0a
++#define INQUIRY			0x12
++#define READ_CAPACITY		0x25
++#define ICD_EXTENDED		0x1f
++
++struct acsi_disk {
++	unsigned int target;
++	struct gendisk *disk;
++};
++
++static DEFINE_MUTEX(acsi_lock);
++static bool acsi_split_access;		/* STE/Mega STE: no 32-bit data+mode writes */
++static u8 acsi_buf[1024] __aligned(16);	/* for the short answers of probe commands */
++
++static inline bool acsi_irq_asserted(void)
++{
++	return !(MFP_GPIP & MFP_GPIP_FDC_IRQ);
++}
++
++/*
++ * The chip wants a moment after a mode change; TOS spends 15 us. Counted in
++ * bus cycles rather than with udelay(): the calibrated delay loop rounds
++ * loops_per_jiffy >> 11 to a few units at HZ=50 on this CPU, so udelay(20)
++ * would come out as a handful of iterations. 32 reads of an MFP register
++ * are about 16 us at 16 MHz and 32 us at 8 MHz.
++ */
++static inline void acsi_settle(void)
++{
++	int i;
++
++	for (i = 0; i < 32; i++)
++		(void)MFP_GPIP;
++}
++
++static int acsi_wait_irq(unsigned long timeout)
++{
++	unsigned long end = jiffies + timeout + 1;
++
++	do {
++		if (acsi_irq_asserted())
++			return 0;
++		cpu_relax();
++	} while (time_before(jiffies, end));
++
++	return acsi_irq_asserted() ? 0 : -ETIMEDOUT;
++}
++
++/*
++ * Write one command byte and the mode for the byte after it. Atari's
++ * guide says to do both in one 32-bit access (the data word goes out under
++ * the mode set before, then the mode changes); on the STE and Mega STE
++ * DMA chip revisions that access corrupts data, and two word writes are
++ * the proven cure (EmuTOS).
++ */
++static void acsi_send_byte(u8 data, u16 next_mode)
++{
++	if (acsi_split_access) {
++		DMA_DATA = data;
++		__asm__ __volatile__("nop");
++		DMA_MODE = next_mode;
++	} else {
++		DMA_DATA_MODE = (u32)data << 16 | next_mode;
++	}
++}
++
++/*
++ * Send one command and run its data phase. @buf is the physical address
++ * (physical is virtual here) of @len bytes, @len a multiple of 512 except
++ * for the short answers of probe commands. Returns the status byte (0 is
++ * good), -ETIMEDOUT when the device did not answer, -EIO on a DMA error.
++ */
++static int acsi_command(unsigned int target, const u8 *cdb, unsigned int cdblen,
++			phys_addr_t buf, unsigned int len, bool write)
++{
++	u16 mode = write ? DMA_MODE_WRITE : 0;
++	u8 bytes[12];
++	unsigned int n = 0, i;
++	int ret, status;
++
++	if (cdb[0] > 0x1e)
++		bytes[n++] = target << 5 | ICD_EXTENDED;
++	else
++		bytes[n++] = target << 5 | cdb[0];
++	for (i = (cdb[0] > 0x1e ? 0 : 1); i < cdblen; i++)
++		bytes[n++] = cdb[i];
++
++	DMA_ADDR_LOW = buf;
++	DMA_ADDR_MID = buf >> 8;
++	DMA_ADDR_HIGH = buf >> 16;
++
++	/* Toggling the direction with the sector count selected clears the FIFO. */
++	DMA_MODE = (mode | DMA_MODE_FDC_DRQ | DMA_MODE_SCREG) ^ DMA_MODE_WRITE;
++	acsi_settle();
++	DMA_MODE = mode | DMA_MODE_FDC_DRQ | DMA_MODE_SCREG;
++	acsi_settle();
++	DMA_DATA = DIV_ROUND_UP(len, ACSI_SECTOR_SIZE);
++	acsi_settle();
++
++	/* Command phase: A1 low for the first byte, high for the rest. */
++	mode |= DMA_MODE_FDC_DRQ | DMA_MODE_HDC;
++	DMA_MODE = mode;
++	acsi_settle();
++	mode |= DMA_MODE_NOT_NEWCDB;
++	for (i = 0; i < n - 1; i++) {
++		acsi_send_byte(bytes[i], mode);
++		ret = acsi_wait_irq(ACSI_CMD_TIMEOUT);
++		if (ret)
++			goto out;
++	}
++
++	/* Last byte with DMA on and requests from the port: the data phase. */
++	acsi_send_byte(bytes[n - 1], mode & DMA_MODE_WRITE);
++	ret = acsi_wait_irq(ACSI_DATA_TIMEOUT);
++	if (ret)
++		goto out;
++	if (len && !(DMA_STATUS & DMA_STATUS_OK)) {
++		ret = -EIO;
++		goto out;
++	}
++
++	/* Status phase: the device's status byte through the data register. */
++	DMA_MODE = mode & ~DMA_MODE_WRITE;
++	acsi_settle();
++	status = DMA_DATA & 0x1f;	/* top bits may echo the target */
++	ret = status;
++out:
++	DMA_MODE = DMA_MODE_FDC_DRQ;	/* back to the floppy, DMA off */
++	acsi_settle();
++	return ret;
++}
++
++/* REQUEST SENSE after a bad status; returns the sense key or -1. */
++static int acsi_request_sense(unsigned int target)
++{
++	u8 cdb[6] = { REQUEST_SENSE, 0, 0, 0, 16, 0 };
++	int ret;
++
++	memset(acsi_buf, 0, 16);
++	ret = acsi_command(target, cdb, 6, virt_to_phys(acsi_buf), 16, false);
++	if (ret)
++		return -1;
++	if ((acsi_buf[0] & 0x70) == 0x70)	/* SCSI extended format */
++		return acsi_buf[2] & 0x0f;
++	return acsi_buf[0] & 0x0f;		/* old 4-byte ACSI format */
++}
++
++static int acsi_rw(struct acsi_disk *ad, sector_t sector, unsigned int count,
++		   phys_addr_t buf, bool write)
++{
++	u8 cdb[6];
++	int tries, ret;
++
++	if (sector + count > ACSI_MAX_LBA + 1)
++		return -ENOSPC;
++
++	cdb[0] = write ? WRITE_6 : READ_6;
++	cdb[1] = sector >> 16;
++	cdb[2] = sector >> 8;
++	cdb[3] = sector;
++	cdb[4] = count;		/* 255 at most, so never the 0-means-256 case */
++	cdb[5] = 0;
++
++	for (tries = 0; tries < ACSI_RETRIES; tries++) {
++		ret = acsi_command(ad->target, cdb, 6, buf,
++				   count * ACSI_SECTOR_SIZE, write);
++		if (!ret)
++			return 0;
++		if (ret > 0) {
++			int key = acsi_request_sense(ad->target);
++
++			pr_warn("%s: %s of %u sectors at %llu failed, status %#x, sense key %d\n",
++				ad->disk->disk_name, write ? "write" : "read",
++				count, (unsigned long long)sector, ret, key);
++		} else {
++			pr_warn("%s: %s of %u sectors at %llu: %s\n",
++				ad->disk->disk_name, write ? "write" : "read",
++				count, (unsigned long long)sector,
++				ret == -ETIMEDOUT ? "timeout" : "DMA error");
++		}
++	}
++	return ret > 0 ? -EIO : ret;
++}
++
++static void acsi_submit_bio(struct bio *bio)
++{
++	struct acsi_disk *ad = bio->bi_bdev->bd_disk->private_data;
++	sector_t sector = bio->bi_iter.bi_sector;
++	struct bvec_iter iter;
++	struct bio_vec bv;
++	bool write;
++
++	switch (bio_op(bio)) {
++	case REQ_OP_READ:
++		write = false;
++		break;
++	case REQ_OP_WRITE:
++		write = true;
++		break;
++	case REQ_OP_FLUSH:
++		bio_endio(bio);		/* every write is complete when it returns */
++		return;
++	default:
++		bio_io_error(bio);
++		return;
++	}
++
++	mutex_lock(&acsi_lock);
++	bio_for_each_bvec(bv, bio, iter) {
++		phys_addr_t addr = bvec_phys(&bv);
++		unsigned int len = bv.bv_len;
++
++		if ((addr & 1) || (len & (ACSI_SECTOR_SIZE - 1))) {
++			pr_err("%s: unaligned buffer %pa+%u\n",
++			       ad->disk->disk_name, &addr, len);
++			goto error;
++		}
++		while (len) {
++			unsigned int n = min_t(unsigned int,
++					       len / ACSI_SECTOR_SIZE,
++					       ACSI_MAX_SECTORS);
++
++			if (acsi_rw(ad, sector, n, addr, write))
++				goto error;
++			sector += n;
++			addr += n * ACSI_SECTOR_SIZE;
++			len -= n * ACSI_SECTOR_SIZE;
++		}
++	}
++	mutex_unlock(&acsi_lock);
++	bio_endio(bio);
++	return;
++
++error:
++	mutex_unlock(&acsi_lock);
++	bio_io_error(bio);
++}
++
++static const struct block_device_operations acsi_fops = {
++	.owner		= THIS_MODULE,
++	.submit_bio	= acsi_submit_bio,
++};
++
++/*
++ * Find out whether a target is a disk and how big. TEST UNIT READY must
++ * be supported by every ACSI device (the Integration Guide), so a timeout
++ * means nobody is there. INQUIRY and READ CAPACITY are SCSI; a device
++ * without them is "ACSI disk" sized by the root sector's hd_siz, as TOS
++ * drivers do, or 1 GB if that is empty.
++ */
++static int __init acsi_probe_target(unsigned int target)
++{
++	u8 tur[6] = { TEST_UNIT_READY, 0, 0, 0, 0, 0 };
++	u8 inq[6] = { INQUIRY, 0, 0, 0, 32, 0 };
++	u8 cap[10] = { READ_CAPACITY, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
++	u8 rd0[6] = { READ_6, 0, 0, 0, 1, 0 };
++	char name[25] = "ACSI disk";
++	struct queue_limits lim = {
++		.logical_block_size	= ACSI_SECTOR_SIZE,
++		.physical_block_size	= ACSI_SECTOR_SIZE,
++		.max_hw_sectors		= ACSI_MAX_SECTORS,
++		.dma_alignment		= 1,
++	};
++	struct acsi_disk *ad;
++	struct gendisk *disk;
++	sector_t capacity = 0;
++	int ret, i;
++
++	ret = acsi_command(target, tur, 6, 0, 0, false);
++	if (ret == -ETIMEDOUT)
++		return -ENODEV;
++	if (ret > 0) {
++		acsi_request_sense(target);	/* clear a power-on unit attention */
++		ret = acsi_command(target, tur, 6, 0, 0, false);
++	}
++	if (ret) {
++		pr_info("target %u: not ready (%d)\n", target, ret);
++		return -ENODEV;
++	}
++
++	ret = acsi_command(target, inq, 6, virt_to_phys(acsi_buf), 32, false);
++	if (!ret) {
++		if (acsi_buf[0] & 0x1f) {
++			pr_info("target %u: not a disk (type %#x), skipped\n",
++				target, acsi_buf[0] & 0x1f);
++			return -ENODEV;
++		}
++		for (i = 0; i < 24; i++)
++			name[i] = acsi_buf[8 + i] >= ' ' && acsi_buf[8 + i] < 127 ?
++				  acsi_buf[8 + i] : ' ';
++		name[24] = '\0';
++		strim(name);
++	}
++
++	ret = acsi_command(target, cap, 10, virt_to_phys(acsi_buf), 8, false);
++	if (!ret) {
++		u32 last = get_unaligned_be32(acsi_buf);
++		u32 bsize = get_unaligned_be32(acsi_buf + 4);
++
++		if (bsize != ACSI_SECTOR_SIZE) {
++			pr_info("target %u: %u-byte sectors, skipped\n", target, bsize);
++			return -ENODEV;
++		}
++		capacity = (sector_t)last + 1;
++	} else {
++		ret = acsi_command(target, rd0, 6, virt_to_phys(acsi_buf),
++				   ACSI_SECTOR_SIZE, false);
++		if (!ret)
++			capacity = get_unaligned_be32(acsi_buf + 0x1c2);
++		if (!capacity)
++			capacity = ACSI_MAX_LBA + 1;
++	}
++	if (capacity > ACSI_MAX_LBA + 1) {
++		pr_warn("target %u: %llu sectors, only the first %u usable with 6-byte commands\n",
++			target, (unsigned long long)capacity, ACSI_MAX_LBA + 1);
++		capacity = ACSI_MAX_LBA + 1;
++	}
++
++	ad = kzalloc(sizeof(*ad), GFP_KERNEL);
++	if (!ad)
++		return -ENOMEM;
++	ad->target = target;
++
++	disk = blk_alloc_disk(&lim, NUMA_NO_NODE);
++	if (IS_ERR(disk)) {
++		kfree(ad);
++		return PTR_ERR(disk);
++	}
++	disk->major = ACSI_MAJOR;
++	disk->first_minor = target * ACSI_MINORS;
++	disk->minors = ACSI_MINORS;
++	disk->fops = &acsi_fops;
++	disk->private_data = ad;
++	snprintf(disk->disk_name, sizeof(disk->disk_name), "acsi%u", target);
++	set_capacity(disk, capacity);
++	ad->disk = disk;
++
++	pr_info("%s: target %u, %s, %llu KB\n", disk->disk_name, target, name,
++		(unsigned long long)capacity / 2);
++
++	ret = add_disk(disk);
++	if (ret) {
++		put_disk(disk);
++		kfree(ad);
++		return ret;
++	}
++	return 0;
++}
++
++static int __init acsi_init(void)
++{
++	unsigned int target, found = 0;
++	int ret;
++
++	acsi_split_access = atarist_machine == ATARIST_MCH_STE ||
++			    atarist_machine == ATARIST_MCH_MEGASTE;
++
++	ret = register_blkdev(ACSI_MAJOR, "acsi");
++	if (ret)
++		return ret;
++
++	/* Nothing else uses the chip yet; add_disk takes the mutex itself
++	 * when it reads the partition table through submit_bio. */
++	for (target = 0; target < ACSI_TARGETS; target++)
++		if (!acsi_probe_target(target))
++			found++;
++
++	if (!found)
++		pr_info("no devices on the ACSI bus\n");
++	return 0;
++}
++device_initcall(acsi_init);
