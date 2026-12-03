@@ -39,6 +39,12 @@ tools/acsi-root-test.sh    # boot twice from such an image with root on the
 tools/fbcon-test.sh        # the console: boot with console=tty0, type on the
                            # ST keyboard through Hatari's control socket,
                            # check the screenshot and the echoed line
+tools/busybox-build.sh     # BusyBox (hush and the applets in userland/busybox.frag)
+                           # -> build/busybox/busybox, a bFLT; prints its sizes
+tools/mkroot.sh            # the root for the shell, as an initramfs (-x) or as
+                           # the content of the ext2 partition (-e)
+tools/shell-test.sh        # the shell: boot from an ACSI image, type commands,
+                           # read their output off screenshots, at 16 and 8 MHz
 ```
 
 Both boot scripts take `-s shot.png` for a screenshot of the ST screen;
@@ -91,6 +97,31 @@ reads the screenshot by matching the kernel's own font glyphs, and
 `userland/coninit.c` is the init that reads `/dev/tty0` and reports on the
 NatFeats log.
 
+## The shell
+
+BusyBox 1.36.1 with hush (the only shell BusyBox offers without an MMU) and
+26 applets (`userland/busybox.frag`: ls, cat, mount, free, dmesg, ps, grep,
+vi and the rest) is one 260 KB bFLT. On this kernel a flat binary's text is
+copied into RAM for every running process when the file is on ext2, and
+mapped in place and shared when it comes from the initramfs, so
+`tools/mkroot.sh` stages the root in two shapes:
+
+- `-x`: `INITRD.CPI`, an initramfs with BusyBox, BusyBox init and an
+  inittab that mounts `/proc` and the ACSI partition on `/root` and starts
+  `-/bin/sh` on `/dev/tty0`. Put it next to `VMLINUX.BIN` and give the loader
+  `initrd=INITRD.CPI`; no `root=`.
+- `-e`: the content of the ext2 partition with BusyBox and `/init` =
+  `userland/stlxinit.c`, a small init that mounts `/proc`, starts the shell on
+  `/dev/tty0` and starts it again when it exits (BusyBox init as PID 1 would
+  be a third resident copy of the text). Boot with `root=/dev/acsi0p2 rw
+  rdinit=/none init=/init`.
+
+Both inits set the console log level to 4 (`dmesg -n 4`): a kernel message
+drawn on the screen while a key arrives loses the key's byte, and the first
+such message, `random: crng init done`, is fed by the first keystrokes.
+`poweroff` and `reboot` work from the prompt. The decision between the two
+shapes and their numbers are in `project/workflow/`, the BusyBox item.
+
 ## Root on an ACSI disk
 
 The kernel drives hard disks on the ACSI port (the Mega STE's internal disk
@@ -116,7 +147,7 @@ thing twice and checks the file it writes is still there.
 | `BASE` | the kernel commit we build on |
 | `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig`, `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
-| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`) |
+| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`) and the BusyBox configuration `busybox.frag` |
 | `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |
 | `docs/` | `boot-handoff.md`: what the loader hands the kernel |
 | `tools/` | fetch, build and boot scripts |

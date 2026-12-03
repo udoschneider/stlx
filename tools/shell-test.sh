@@ -23,8 +23,9 @@
 #      then cat /proc/buddyinfo, Mem and Shared from /proc/$$/status and
 #      /proc/1/status (on no-MMU, file-backed text is "Shared" whether
 #      mapped in place or copied; "Mem" is the private data block and heap),
-#      the shell's /proc/$$/maps, a marker file written to /root, poweroff.
-#      One screenshot per command.
+#      the shell's /proc/$$/maps, a marker file written to /root, the two
+#      exec timings, vi opened on /etc/profile and quit (the largest applet,
+#      for the stack size), poweroff. One screenshot per command.
 #   B. The same image booted again: cat /root/marker must show the marker.
 #   C. Stock ST 8 MHz (-m st -c 8): the prompt, then cat /proc/uptime around
 #      an echo (one exec: the second cat) and around ls -l / (ls plus one
@@ -113,6 +114,13 @@ shot a15
 type cat /proc/uptime; ls -l /; cat /proc/uptime; echo ok-"16"
 wait-screen ok-16
 shot a16
+type vi /etc/profile
+wait-screen /etc/profile 1/3
+shot a17
+type :q
+type echo vi-"quit"
+wait-screen vi-quit
+shot a18
 type poweroff
 EOF
 }
@@ -223,6 +231,8 @@ for v in $variants; do
     echo "$v: run A's screenshots lack the ls or free output" >&2; code=3
   elif f=$(exec_failed "$d"); then
     echo "$v: exec failure: $f" >&2; code=4
+  elif ! has "$d/a18.png" "vi-quit"; then
+    echo "$v: vi did not open and quit" >&2; code=3
   fi
   if [ $code -eq 0 ] && [ -z "$quick" ]; then
     echo "== $v: run B, the same image again: the marker"

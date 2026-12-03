@@ -1,0 +1,70 @@
+---
+type: code
+band: v1.0
+summary: |
+  A line written to the ST console from user space costs 0.34 s at 16 MHz (0.7 s at 8 MHz):
+  fbcon's SCROLL_MOVE is a cell compare that hands the driver one bmove per run of equal cells,
+  so a scroll is 1000 small memmoves instead of one 30 KB move; profiled in the BusyBox item.
+  Decides how usable the shell feels more than the tick does.
+---
+
+# Console output costs 0.34 s per line: fbcon's scroll path on the ST framebuffer
+
+| Stage   | Date       |
+| ------- | ---------- |
+| Thought | 2026-12-03 |
+
+## 2026-12-03: Seeded from the BusyBox item's profile
+
+`active/20261203_busybox_userland.md` measured, with `/proc/stat` brackets and Hatari's profiler
+(`profile on` at `ksys_sync`, `profile cycles` at `sys_chdir`, aggregated per `System.map`
+symbol), eight 78-character `echo` lines written by hush to `/dev/tty0` on the Mega STE at
+16 MHz: **2.74 s, 43.8M cycles, 0.34 s per line**; `ls -l /` (eleven lines) costs 3.8 s of
+drawing on top of its own work; at 8 MHz everything doubles. The console item's "+0.88 s for
+drawing the boot log" (`completed/20261203_fbcon_st_console.md`) was not a drawing number: the
+VT replays the printk buffer into its 80x25 cell buffer at `con_init`, long before fbcon exists,
+and fbcon draws those 25 rows once at takeover, so only the last few boot lines were ever drawn
+live. This is the first live number, and it is forty times the old one.
+
+Where the 43.8M cycles went (per function, cycles, share):
+
+| Part | Cycles | Share | What |
+| --- | --- | --- | --- |
+| `memmove` + `mono_copyarea` + `bit_bmove` | 8.8M | 20 % | 8384 `memmove` calls for 8 scrolls: fbcon's `SCROLL_MOVE` is `fbcon_redraw_blit()`, which compares the 1920 cells of the screen with the row below and hands the driver one `bmove` per run of *equal* cells, one text row (16 scan lines) high and under 80 bytes wide; the driver's copyarea then moves 16 strips of up to 80 bytes, one `memmove` each. The driver's whole-screen one-`memmove` path (30 KB, ~150k cycles) is never reached, because this fbcon never issues a full-height move in `SCROLL_MOVE` (only `WRAP_MOVE` / `PAN_MOVE` do, and those need a virtual screen larger than the 32 KB). |
+| `fbcon_redraw_blit` + `bit_putcs` + `mono_imageblit` + `fb_pad_aligned_buffer` + part of `memcpy` | 4M | 9 % | the cell compare (280k cycles per scroll by itself) and the redraw of changed cells |
+| user space (hush, uClibc) | 6.7M | 15 % | parsing and running eight `echo` builtins: 0.8M cycles, 50 ms, per line, see `thoughts/20261203_exec_and_shell_command_cost.md` |
+| `do_con_write` + `n_tty_write` + `notify_write` + notifier chains + `con_is_visible` | 2.3M | 5 % | about 2000 cycles per character through the tty layer and the VT |
+| the tick (`__timekeeping_advance`, `decay_load`, `update_load_avg*`, `mul_u32_u32`, `__muldi3`, `__mulsi3`, `sched_tick`...) | ~11M | 25 % | 137 ticks in 2.74 s at 70-100k cycles each, `thoughts/20261203_tick_and_wakeup_cost.md` |
+| cursor (`bit_cursor`, `soft_cursor`), `memset`, `console_flush_all`, `_prb_read_valid`, the rest | ~11M | 26 % | spread over 500 functions |
+
+Levers, in the order to try, each measured with the same bracket (`sync; echo ... x8; cd /`
+under `tools/shell-drive.py`, the profile scripts are in the BusyBox item's `build/shell-test/xip/prof/`):
+
+1. **Drop `FBINFO_READS_FAST` and `FBINFO_HWACCEL_COPYAREA`** so fbcon picks `SCROLL_REDRAW`:
+   the compare stays, the equal runs are left alone instead of being bmoved strip by strip, the
+   changed cells are blitted (16 byte stores a glyph). Expected to remove most of the 8.8M; costs
+   a redraw of every changed cell, which for a scrolling log is most of a row per line anyway.
+2. **A copyarea that moves a strip as one block**: when `sx == dx` and the width is the whole
+   line the driver already does one `memmove`; a strip of 16 lines x N bytes could be moved with
+   a `movem`-based inner loop instead of 16 `memmove` calls with their setup. Smaller gain.
+3. **Teach fbcon (a patch in `kernel/patches/`) to move the whole region in one bmove when the
+   driver says reads are fast and the move is full width**, which is what the pre-5.17
+   `SCROLL_MOVE` did: one 30 KB `memmove`, 150k cycles, 10 ms at 16 MHz. The biggest gain, a
+   kernel patch to maintain.
+4. The tty layer's 2000 cycles per character (`do_con_write` per character with `notify_write`
+   and `con_is_visible` per call) is the VT's design; `CONFIG_VT_CONSOLE` tuning will not
+   change it. Measure before touching.
+
+Not here: the tick (own thought), the exec cost (own thought), scrolling by moving the Shifter
+base (the console item ruled it out: `yres_virtual` cannot exceed the 32 KB).
+
+## References
+
+- `active/20261203_busybox_userland.md` ("Results": the brackets, the profile, the per-function table).
+- `completed/20261203_fbcon_st_console.md` ("Decisions": `SCROLL_MOVE` chosen for the one-`memmove`
+  scroll that this profile shows is not what fbcon does; "Results": the +0.88 s that measured a
+  replay, not drawing).
+- Kernel: `drivers/video/fbdev/core/fbcon.c` (`fbcon_scroll`, `fbcon_redraw_blit`,
+  `updatescrollmode_accel`), `drivers/video/fbdev/core/bitblit.c` (`bit_bmove`, `bit_putcs`),
+  `drivers/video/fbdev/atarist_fb.c` (`mono_copyarea`), `drivers/tty/vt/vt.c` (`do_con_write`).
+- `project/lessons.md` § "Hatari's control socket" (the profiler from breakpoint scripts).

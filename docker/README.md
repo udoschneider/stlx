@@ -18,8 +18,8 @@ The image holds two compilers:
   the uClinux toolchain (gcc with `patches/gcc/`, uClibc-ng, elf2flt, bFLT with
   separate data). `tools/kbuild.sh` compiles the kernel with it,
   `tools/userbuild.sh` the programs in `userland/` (static uClibc-ng, bFLT;
-  see that script for the link flags libgcc needs on a 68000), and it is the
-  toolchain for BusyBox later. Build it once:
+  see that script for the link flags libgcc needs on a 68000) and
+  `tools/busybox-build.sh` BusyBox. Build it once:
 
 ```sh
 podman volume create stlx-xtools; podman volume create stlx-src

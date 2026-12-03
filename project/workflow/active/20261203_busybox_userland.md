@@ -371,3 +371,74 @@ this item and the initiative, and `tools/shell-test.sh`.
   then a dated section in each, from this item's close-out.
 - The real Mega STE run: the initiative's acceptance run
   (`backlog/20261203_atari_st_nommu_linux.md`, open questions).
+
+## 2026-12-03: Decisions: hush with 26 applets, two root shapes, an init per shape, 16 KB of stack
+
+Measured before deciding, with `tools/busybox-build.sh -c` (22 s a build in the container):
+
+| BusyBox 1.36.1 build | bFLT | text (ELF) | data + bss | applets |
+| --- | --- | --- | --- | --- |
+| `userland/busybox.frag` | 259,824 bytes | 233,256 | 25,940 + 19,248 = 46,416 | 26 |
+| the same without `vi` | 241,292 | 215,336 | 45,136 | 25 |
+
+So **`vi` costs 17,920 bytes of text**, and the whole shell is 233 KB of text against nugget's
+few hundred KB for 372 options. Of the 46 KB of data + bss, 32 KB are uClibc-ng's: the
+linuxthreads tables `__pthread_handles` (16 KB) and `pthread_keys` (8 KB) and the fixed stdio
+buffers `_fixed_buffers` (8 KB); `coninit` carries the same 37 KB baseline. A thread-free
+uClibc, nugget's cure, is out of scope and this is the measured price of not building one.
+
+**Shell: hush**, by BusyBox's own rule (`SH_IS_ASH depends on !NOMMU`). **Applets** (the
+fragment is the list): the look-around set ls, cat, echo, pwd, uname, mount, umount, df, free,
+uptime, dmesg, ps, sync, reboot, poweroff, halt, plus grep, egrep, fgrep, head, tail, more, vi,
+plus init for the initramfs shape; `FEATURE_SH_NOFORK` (free, echo, pwd, sync run inside hush),
+`FEATURE_SH_STANDALONE` with `/proc/self/exe`, no line editing (the VT's canonical mode handles
+backspace; hush ignores `PS1` without fancy prompts anyway and prints `/ # `). The build applies
+the fragment over `allnoconfig`, so every option is a deliberate line: BusyBox's old kconfig
+resets a `KCONFIG_ALLCONFIG` fragment in its second `allnoconfig` pass (8 of 80 lines survived
+the first attempt), so `tools/splice-config.py` splices it into `.config` before `oldconfig` and
+the script checks that every line is in the result.
+
+**Two root shapes, one applet set** (`tools/mkroot.sh`), as the sparring decided, both built
+because the ext2 paper check passed (3 x 233 KB + 3 x 64 KB + 200 KB = 1075 KB against 1440 KB):
+
+- *XIP*: `INITRD.CPI` (266,752 bytes, 46 entries, written by the kernel build's `gen_init_cpio`
+  from a list) with BusyBox, its 25 links, BusyBox init and an inittab (`mount /proc`,
+  `dmesg -n 4`, `mount -t ext2 /dev/acsi0p2 /root`, the uptime to `/dev/console`,
+  `tty0::respawn:-/bin/sh`, `sync` and `umount /root` at shutdown), the device nodes and
+  `/etc/profile`. The loader passes `initrd=INITRD.CPI` from the FAT partition; the kernel
+  maps the text in place and every process shares it (`/proc/<pid>/maps` shows `/bin/busybox`
+  on device 00:03, the ramfs). The ACSI partition holds what persists, mounted on `/root`.
+- *ext2*: BusyBox and its links on the partition, `/init` = `userland/stlxinit.c`, a 57 KB bFLT
+  (37 KB of it uClibc's data block) that mounts `/proc`, sets the console log level, reports
+  the uptime on `/dev/console`, starts `-sh` on `/dev/tty0` in its own session and again when
+  it exits, and handles `poweroff`/`reboot`/`halt`'s signals with `reboot(2)`; the kernel
+  copies BusyBox's text per process (`maps` shows `/bin/busybox` on 1c:02, the partition).
+  Device nodes are made by `tools/mkacsi-image.sh -n` through debugfs, which turned out to
+  take a *name*, not a path: the console item's `mknod dev/console` had created a root entry
+  called `dev/console`, unnoticed because the kernel opens the initramfs's console before
+  pivoting; the copied entries are also handed to root (`mke2fs -d` keeps the host uid).
+
+**Init follows the shape** (adversarial 1): BusyBox init on the initramfs root, where its text
+is shared; `stlxinit` on ext2, where BusyBox init would be a third 233 KB copy.
+
+**Both inits set the console log level to 4.** The first driven sessions hung: `random: crng
+init done`, fed by the first keystrokes, was drawn on the screen while a key arrived, the
+console item's known 1.3 ms limit lost the byte, the driver released all keys, and the `"` typed
+with Shift arrived as `'`; hush waited for the closing quote. nugget's inittab has `dmesg -n 4`
+for this. Kernel errors (`KERN_ERR` and up, panics) still reach the screen.
+
+**Stack: 16 KB** (`flthdr -s`). The whole test sequence plus `vi /etc/profile` and `:q` ran on
+8 KB; nugget ships 10 KB on the same hush; a no-MMU overflow is silent corruption, so twice the
+bracket. 16 KB also keeps data + bss + stack at 62,800 bytes, one 64 KB block per process
+(order 4); 32 KB had made it 128 KB. The "31 KB" rule from nugget's script is that same fact
+for their smaller data: every process is one power-of-two block.
+
+**Keymap: US now**, `thoughts/20261203_german_keymap.md` later (seeded at promotion).
+
+**Verification** (`tools/shell-test.sh`, `tools/shell-drive.py`): the driver types every key as
+an ST scancode with Shift held for the US shifted characters (Hatari reads a one-character event
+as a character through the host layout and a longer one as a number with base 0, so the eight
+single-digit scancodes go as `0x02`..`0x09`), waits for the shell's output on screenshots it
+polls (the shell writes to the screen only), and keeps one PNG per command; it waits for the PNG
+file, not for Hatari's "screen dump saved" line, which is block-buffered into the log. Each
+command ends in `echo ok-"N"` so the output `ok-N` differs from the echoed command line.

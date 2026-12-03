@@ -46,6 +46,26 @@ finds it: `tmux load-buffer -w FILE`, no name; `-w` also offers it to the termin
 buffer list are earlier sessions that got it right by accident. (From the fbcon console
 session, 2026-12-03.)
 
+### BusyBox's kconfig ignores most of a KCONFIG_ALLCONFIG fragment; splice it into .config and run oldconfig
+
+BusyBox 1.36.1 carries an old kconfig whose `allnoconfig` runs the configurator twice (so that a
+`select` cannot leave its parent on), and the second pass resets nearly every symbol a
+`KCONFIG_ALLCONFIG` fragment had set: 8 of 80 lines survived, silently. `make allnoconfig`,
+then replace the fragment's symbols in `.config` and append the fragment
+(`tools/splice-config.py`), then `yes "" | make oldconfig`, and check every fragment line is in
+the result (`grep -xF`), because a misspelt symbol vanishes without a word. nugget-linux does the
+same with the kernel's `merge_config.sh`. (From the BusyBox item, 2026-12-03.)
+
+### debugfs's mknod takes a name in its working directory, not a path
+
+`debugfs -w -R "mknod dev/console c 5 1" img` creates an entry literally called `dev/console` in
+the root directory (`ls -l` shows it there, with the slash); `dev` stays empty and nothing
+complains. The ACSI root never noticed because the kernel opens `/dev/console` from the built-in
+initramfs before it pivots to the partition. Use a command file with `cd dev` first, then
+`mknod console c 5 1`, and read `ls -l dev` back. `mke2fs -d` also keeps the host's uid and gid on
+every copied entry (`-E root_owner` is the root inode only); `sif PATH uid 0` in the same file
+fixes that. (From the BusyBox item, 2026-12-03.)
+
 ## Kernel
 
 ### A custom initramfs list needs /root, or root= fails with -2 before the disk is even opened
@@ -117,6 +137,40 @@ of it. The real delta was 51 KB once the driver was in. A config-delta measureme
 code path that reaches the subsystem, or it measures the linker. (From
 `completed/20261203_fbcon_st_console.md`.)
 
+### On no-MMU, a flat binary's text is copied per process from ext2 and shared only from the initramfs
+
+`binfmt_flat` maps the text with `vm_mmap(file, MAP_PRIVATE)`; `mm/nommu.c`'s `do_mmap_private`
+asks the filesystem for a direct mapping and otherwise allocates a power-of-two block
+(`alloc_pages_exact`, trimmed to the page count) and reads the file into it. ext2 has no
+`mmap_capabilities`, so every running BusyBox process on an ext2 root holds its own 233 KB copy
+of the text, and a pipeline of two applets is three copies; ramfs maps in place, and
+`init/initramfs.c` truncates every file to its size before writing so the pages are contiguous
+(a file `cp`'d into a ramfs later is not). `flthdr -p` must show no `Load-to-Ram`, which
+elf2flt sets when the text has relocations (`-msep-data -Wl,-move-rodata` keep it clean). In
+`/proc/<pid>/status` the text shows under `Shared:` either way, so compare `free`, not `Mem:`.
+(From the BusyBox item, 2026-12-03.)
+
+### A printk drawn on the screen console while a key arrives loses the key; keep notices off the screen in a session
+
+The console item recorded that any interrupts-off stretch over 1.3 ms can lose an ACIA byte and
+that a printk flush to the screen is one. The first time it bit: `random: crng init done` is
+fed by the first keystrokes of the session, so it is drawn while the user types, the lost byte
+released all keys and a `"` typed with Shift arrived as `'`, and hush waited for the closing
+quote. Both inits now set the console log level to 4 (`dmesg -n 4`, `klogctl(8, NULL, 4)`) as
+nugget-linux's inittab does; the messages stay in `dmesg`. (From the BusyBox item, 2026-12-03.)
+
+### Measure console drawing on lines fbcon draws live; the boot log is replayed, not drawn
+
+The VT replays the printk buffer into its 80x25 cell buffer at `con_init`, long before the
+framebuffer exists, and fbcon draws those rows once when it takes over, so "boot with and
+without console=tty0" measures the drawing of a handful of late lines: 9 ms a line, said the
+console item. A line written from user space costs 0.34 s at 16 MHz, profiled in the BusyBox
+item: fbcon's `SCROLL_MOVE` is `fbcon_redraw_blit`, a cell compare that hands the driver one
+`bmove` per run of equal cells (16 scan lines high), a thousand small `memmove`s per scroll
+instead of one 30 KB move. Measure drawing by typing lines and bracketing them with
+`/proc/stat` or the profiler, never by the boot time. (From the BusyBox item, 2026-12-03;
+`thoughts/20261203_console_output_cost.md` has the profile.)
+
 ## Emulation
 
 ### Hatari autostarts only through its GEMDOS emulation; on a disk image, write the INF yourself
@@ -142,3 +196,15 @@ header and `[...]` only (Hatari 2.6.1). What works: `profile on` from a breakpoi
 `profile cycles N` or `profile addresses` from a later breakpoint script (`b pc = $<System.map
 address> :once :file ...`), aggregated per symbol from the log. (From
 `completed/20261203_fbcon_st_console.md`.)
+
+### Hatari's stdout is block-buffered into a log file; wait for files, and send scancodes under 10 in hex
+
+With `hatari ... > log 2>&1` the `WARN : PNG screen dump saved to` line arrives when the stdout
+buffer flushes, seconds later or with the next unrelated message, while the PNG itself is
+complete when `hatari-shortcut screenshot` returns: a driver that waits for the log line
+times out on the second screenshot of a session, one that polls the screenshot directory for a
+new `grab*.png` with a stable size does not. The kernel's NatFeats lines come through stderr and
+are prompt. Separately, `hatari-event keydown 2` presses the *character* "2" (mapped through
+the host keyboard), a longer argument is a number parsed with base 0, so `08` is bad octal and
+drops the key: send the eight single-digit ST scancodes as `0x02`..`0x09`, the rest in decimal,
+and never a bare character. (From the BusyBox item, 2026-12-03; `tools/shell-drive.py`.)

@@ -3,9 +3,11 @@
 # toolchain in the stlx-build container, and print what it costs.
 #
 # Usage: tools/busybox-build.sh [options]       -> build/busybox/busybox, busybox.links
-#   -s KB     bFLT stack size in KB (default 32; see the item for how it was
-#             chosen: hush and vi run the test sequence, and a no-MMU stack
-#             overflow is silent corruption, so the margin is deliberate)
+#   -s KB     bFLT stack size in KB (default 16: hush, vi and the whole
+#             tools/shell-test.sh sequence ran on 8 KB, nugget-linux ships
+#             10 KB, and a no-MMU stack overflow is silent corruption, so
+#             twice the bracket; 16 KB also keeps data + bss + stack under
+#             64 KB, one power-of-two block per process instead of two)
 #   -c        also build a second copy without vi into build/busybox-novi and
 #             print the text size of both (the cost of the editor)
 #   -o DIR    output directory (default build/busybox)
@@ -35,7 +37,7 @@ ver=1.36.1
 sha=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
 srcdir=$here/build/busybox-src
 out=$here/build/busybox
-stack_kb=32
+stack_kb=16
 compare=
 while getopts "s:co:h" opt; do
   case $opt in
