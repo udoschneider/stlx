@@ -40,9 +40,9 @@ podman run --rm --userns=keep-id \
     command -v ${CROSS}gcc >/dev/null || { echo "${CROSS}gcc not found: build the toolchain first (docker/README.md)" >&2; exit 2; }
     K="make O=/out ARCH=m68k CROSS_COMPILE=$CROSS"
     # first /init: no libc, position independent, wrapped as bFLT
-    ${CROSS}gcc -m68000 -nostdlib -nostartfiles -static -Wl,-Ttext=0 -Wl,--build-id=none \
-      -o /out/init.elf /initramfs/init.S
-    ${CROSS}objcopy -O binary -j .text /out/init.elf /out/init.bin
+    # (only assembled: all addressing is pc-relative, so nothing to link)
+    ${CROSS}gcc -m68000 -c -o /out/init.o /initramfs/init.S
+    ${CROSS}objcopy -O binary -j .text /out/init.o /out/init.bin
     python3 -I /tools/mkbflt.py /out/init.bin /out/init.bflt
     if [ ! -f /out/.config ] || [ arch/m68k/configs/atarist_defconfig -nt /out/.config ]; then
       $K atarist_defconfig >/dev/null

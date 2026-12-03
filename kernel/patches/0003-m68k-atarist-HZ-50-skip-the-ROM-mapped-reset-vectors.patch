@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Thu, 3 Dec 2026 15:50:42 +0000
+Subject: [PATCH] m68k: atarist: HZ=50, skip the ROM-mapped reset vectors,
+ plain load address
+
+- HZ defaults to 50 for ATARI_ST: Timer C at 2.4576 MHz / 200 / 246 gives
+  49.95 Hz exactly within the 8-bit counter, and a 68000 cannot afford a
+  100 Hz tick (see the previous commit). The clocksource runs at 12288 Hz.
+- trap_init() fills the vector table from vector 2: on the ST the first
+  eight bytes of RAM read from ROM and a write to them bus-errors, which
+  ended the first boot in a panic right after the banner.
+- The footprint line prints the load address as a number, not as a
+  hashed %p.
+---
+ arch/m68k/68000/atarist/config.c | 14 ++++++++------
+ arch/m68k/68000/atarist/ints.c   |  7 +++++--
+ arch/m68k/Kconfig                |  7 ++++++-
+ 3 files changed, 19 insertions(+), 9 deletions(-)
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index aeead0aa8..e7cf6198d 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -26,11 +26,13 @@
+ #include <asm/atarist.h>
+ 
+ /*
+- * Timer C: 2.4576 MHz / 100 = 24576 Hz, reloaded every 246 counts gives
+- * 99.9 Hz, the same values arch/m68k/atari/time.c has used for decades.
++ * Timer C: 2.4576 MHz / 200 = 12288 Hz, reloaded every 246 counts gives
++ * 49.95 Hz for HZ=50 (arch/m68k/atari/time.c uses the same 246 at
++ * prescaler 100 for its 100 Hz). The 8-bit counter cannot go slower than
++ * 48 Hz, so a lower HZ would have to tick on every other interrupt.
+  */
+-#define TIMER_C_PRESCALE	0x60	/* TCDCR bits 6-4: divide by 100 */
+-#define TIMER_C_CLOCK_HZ	(MFP_CLOCK_HZ / 100)
++#define TIMER_C_PRESCALE	0x70	/* TCDCR bits 6-4: divide by 200 */
++#define TIMER_C_CLOCK_HZ	(MFP_CLOCK_HZ / 200)
+ #define TIMER_C_RELOAD		246
+ 
+ static u32 clk_total;
+@@ -152,8 +154,8 @@ static int __init atarist_report_footprint(void)
+ 	unsigned long init = (unsigned long)__init_end - (unsigned long)__init_begin;
+ 
+ 	si_meminfo(&si);
+-	pr_info("atarist: kernel image %lu KB loaded at %p, %lu KB resident with bss, %lu KB of it init; RAM %lu KB, free %lu KB before init\n",
+-		image / 1024, _stext, resident / 1024, init / 1024,
++	pr_info("atarist: kernel image %lu KB loaded at 0x%lx, %lu KB resident with bss, %lu KB of it init; RAM %lu KB, free %lu KB before init\n",
++		image / 1024, (unsigned long)_stext, resident / 1024, init / 1024,
+ 		(si.totalram << PAGE_SHIFT) / 1024,
+ 		(si.freeram << PAGE_SHIFT) / 1024);
+ 	return 0;
+diff --git a/arch/m68k/68000/atarist/ints.c b/arch/m68k/68000/atarist/ints.c
+index d7c0b376b..91c8b977e 100644
+--- a/arch/m68k/68000/atarist/ints.c
++++ b/arch/m68k/68000/atarist/ints.c
+@@ -182,8 +182,11 @@ void __init trap_init(void)
+ {
+ 	int i;
+ 
+-	/* Nothing TOS left behind stays reachable. */
+-	for (i = 0; i < 256; i++)
++	/*
++	 * Nothing TOS left behind stays reachable. Vectors 0 and 1 (reset SSP
++	 * and PC) are read from ROM on the ST and bus-error on a write.
++	 */
++	for (i = 2; i < 256; i++)
+ 		_ramvec[i] = (e_vector)bad_interrupt;
+ 	atarist_install_exception_vectors();
+ 
+diff --git a/arch/m68k/Kconfig b/arch/m68k/Kconfig
+index 11835eb59..3d7669937 100644
+--- a/arch/m68k/Kconfig
++++ b/arch/m68k/Kconfig
+@@ -23,7 +23,7 @@ config M68K
+ 	select GENERIC_LIB_ASHLDI3
+ 	select GENERIC_LIB_ASHRDI3
+ 	select GENERIC_LIB_LSHRDI3
+-	select GENERIC_LIB_MULDI3
++	select GENERIC_LIB_MULDI3 if !CPU_HAS_NO_MULDIV64
+ 	select GENERIC_PCI_IOMAP if PCI
+ 	select HAS_IOPORT if PCI || ISA || ATARI_ROM_ISA
+ 	select HAVE_ARCH_LIBGCC_H
+@@ -74,6 +74,11 @@ config NO_IOPORT_MAP
+ config HZ
+ 	int
+ 	default 1000 if CLEOPATRA
++	# Atari ST: a tick (timekeeping, PELT) costs a 68000 well over 50k
++	# cycles even with the fast 64-bit helpers in arch/m68k/lib; at 100 Hz
++	# a 16 MHz machine did nothing else. 50 Hz is what MFP Timer C gives
++	# exactly with its 8-bit counter (12288 Hz / 246).
++	default 50 if ATARI_ST
+ 	default 100
+ 
+ config PGTABLE_LEVELS

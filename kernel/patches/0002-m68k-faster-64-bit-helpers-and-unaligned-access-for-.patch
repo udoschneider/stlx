@@ -1,0 +1,291 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Thu, 3 Dec 2026 15:50:41 +0000
+Subject: [PATCH] m68k: faster 64-bit helpers and unaligned access for the
+ 68000
+
+Taken from nugget-linux's Mac Plus patch (ActionRetro/nugget-linux,
+patches/linux-7.3.5-macplus.patch, GPL-2.0), unchanged:
+
+- arch/m68k/lib/muldi3.c: __muldi3 from one mul_u32_u32 and the two cross
+  terms, skipping a cross term when its high half is zero, instead of the
+  generic lib/muldi3.c which costs about six __mulsi3 calls on a CPU without
+  a 32x32 multiply. GENERIC_LIB_MULDI3 is no longer selected for
+  CPU_HAS_NO_MULDIV64.
+- asm/div64.h: mul_u32_u32 from four 16x16 mulu.w; __div64_32 in
+  arch/m68k/lib/div64.c with a short path for 16-bit divisors.
+- include/vdso/unaligned.h: on a 68000 read and write even addresses
+  directly instead of calling memcpy for every get_user()/put_user().
+- memcpy and memset: unrolled inner loops.
+
+Measured on the Atari ST in Hatari before this change: with HZ=100 a tick
+(timekeeping, PELT) took about 165k cycles, so a 16 MHz 68000 did nothing
+but service its own tick; __muldi3 alone was 16 percent of all cycles.
+---
+ arch/m68k/include/asm/div64.h | 27 +++++++++++++++
+ arch/m68k/lib/Makefile        |  1 +
+ arch/m68k/lib/div64.c         | 65 +++++++++++++++++++++++++++++++++++
+ arch/m68k/lib/memcpy.c        | 12 ++++++-
+ arch/m68k/lib/memset.c        | 10 +++++-
+ arch/m68k/lib/muldi3.c        | 26 ++++++++++++++
+ include/vdso/unaligned.h      | 30 ++++++++++++++++
+ 7 files changed, 169 insertions(+), 2 deletions(-)
+ create mode 100644 arch/m68k/lib/div64.c
+ create mode 100644 arch/m68k/lib/muldi3.c
+
+diff --git a/arch/m68k/include/asm/div64.h b/arch/m68k/include/asm/div64.h
+index df1f6b450..b0b630047 100644
+--- a/arch/m68k/include/asm/div64.h
++++ b/arch/m68k/include/asm/div64.h
+@@ -3,6 +3,33 @@
+ #define _M68K_DIV64_H
+ 
+ #ifdef CONFIG_CPU_HAS_NO_MULDIV64
++#include <linux/types.h>
++
++/*
++ * 32x32->64 from four 16x16->32 mulu.w. The generic version is
++ * (u64)a * b, which on a 68000 becomes a full 64x64 __muldi3 built from
++ * about six __mulsi3 calls. PELT and timekeeping do several of these
++ * every tick.
++ */
++static inline u64 mul_u32_u32(u32 a, u32 b)
++{
++	u16 al = a, ah = a >> 16, bl = b, bh = b >> 16;
++	u32 ll = (u32)al * bl, lh = (u32)al * bh;
++	u32 hl = (u32)ah * bl, hh = (u32)ah * bh;
++	u32 mid = lh + hl;
++	u32 lo = ll + (mid << 16);
++
++	hh += (mid >> 16) + (lo < ll);
++	if (mid < lh)			/* carry out of the middle sum */
++		hh += 0x10000;
++	return ((u64)hh << 32) | lo;
++}
++#define mul_u32_u32 mul_u32_u32
++
++/* a 68000 version, quick for 16-bit divisors (arch/m68k/lib/div64.c) */
++extern uint32_t __div64_32(uint64_t *dividend, uint32_t divisor);
++#define __div64_32 __div64_32
++
+ #include <asm-generic/div64.h>
+ #else
+ 
+diff --git a/arch/m68k/lib/Makefile b/arch/m68k/lib/Makefile
+index 15278a952..1697b0961 100644
+--- a/arch/m68k/lib/Makefile
++++ b/arch/m68k/lib/Makefile
+@@ -9,6 +9,7 @@ lib-y	:= memcpy.o memset.o memmove.o
+ lib-$(CONFIG_MMU) += uaccess.o
+ lib-$(CONFIG_CPU_HAS_NO_MULDIV64) += mulsi3.o divsi3.o udivsi3.o
+ lib-$(CONFIG_CPU_HAS_NO_MULDIV64) += modsi3.o umodsi3.o
++obj-$(CONFIG_CPU_HAS_NO_MULDIV64) += muldi3.o div64.o
+ 
+ ifndef CONFIG_GENERIC_CSUM
+ lib-y	+= checksum.o
+diff --git a/arch/m68k/lib/div64.c b/arch/m68k/lib/div64.c
+new file mode 100644
+index 000000000..47556d27d
+--- /dev/null
++++ b/arch/m68k/lib/div64.c
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * 64 by 32 bit division (do_div) for the 68000, which has no 64-bit
++ * divide: a divisor that fits in 16 bits -- the scheduler's load weights,
++ * divided by on every wakeup -- takes four divu.w (32 by 16), long
++ * division a 16-bit digit at a time. The generic version subtracts a bit
++ * at a time, up to 64 times, each a 64-bit compare and subtract: several
++ * milliseconds a wakeup on a 7.8 MHz 68000. Larger divisors still go that
++ * way.
++ */
++#include <linux/export.h>
++#include <linux/types.h>
++#include <asm/div64.h>
++
++/* x / d, with the quotient known to fit in 16 bits: it, and the remainder */
++static inline u32 divu16(u32 x, u16 d, u32 *rem)
++{
++	asm("divu.w %2,%0" : "=d" (x) : "0" (x), "d" (d));
++	*rem = x >> 16;
++	return x & 0xffff;
++}
++
++uint32_t notrace __div64_32(uint64_t *n, uint32_t base)
++{
++	uint64_t rem = *n;
++
++	if (base <= 0xffff) {
++		u32 hi = rem >> 32, lo = rem, r, q3, q2, q1, q0;
++
++		/* each step's remainder is under base: its quotient fits */
++		q3 = divu16(hi >> 16, base, &r);
++		q2 = divu16(r << 16 | (hi & 0xffff), base, &r);
++		q1 = divu16(r << 16 | lo >> 16, base, &r);
++		q0 = divu16(r << 16 | (lo & 0xffff), base, &r);
++		*n = (uint64_t)(q3 << 16 | q2) << 32 | (q1 << 16 | q0);
++		return r;
++	}
++
++	/* the generic way (lib/math/div64.c) */
++	{
++		uint64_t b = base, res = 0, d = 1;
++		uint32_t high = rem >> 32;
++
++		if (high >= base) {
++			high /= base;
++			res = (uint64_t)high << 32;
++			rem -= (uint64_t)(high * base) << 32;
++		}
++		while ((int64_t)b > 0 && b < rem) {
++			b = b + b;
++			d = d + d;
++		}
++		do {
++			if (rem >= b) {
++				rem -= b;
++				res += d;
++			}
++			b >>= 1;
++			d >>= 1;
++		} while (d);
++		*n = res;
++		return rem;
++	}
++}
++EXPORT_SYMBOL(__div64_32);
+diff --git a/arch/m68k/lib/memcpy.c b/arch/m68k/lib/memcpy.c
+index c1e2dfb20..4f80b0ab9 100644
+--- a/arch/m68k/lib/memcpy.c
++++ b/arch/m68k/lib/memcpy.c
+@@ -43,7 +43,17 @@ void *memcpy(void *to, const void *from, size_t n)
+ 	if (temp) {
+ 		long *lto = to;
+ 		const long *lfrom = from;
+-#if defined(CONFIG_M68000) || defined(CONFIG_COLDFIRE)
++#if defined(CONFIG_M68000)
++		/* unrolled: the loop costs about as much as each move */
++		for (; temp >= 8; temp -= 8) {
++			*lto++ = *lfrom++; *lto++ = *lfrom++;
++			*lto++ = *lfrom++; *lto++ = *lfrom++;
++			*lto++ = *lfrom++; *lto++ = *lfrom++;
++			*lto++ = *lfrom++; *lto++ = *lfrom++;
++		}
++		for (; temp; temp--)
++			*lto++ = *lfrom++;
++#elif defined(CONFIG_COLDFIRE)
+ 		for (; temp; temp--)
+ 			*lto++ = *lfrom++;
+ #else
+diff --git a/arch/m68k/lib/memset.c b/arch/m68k/lib/memset.c
+index 8a7639f0a..bf02437b7 100644
+--- a/arch/m68k/lib/memset.c
++++ b/arch/m68k/lib/memset.c
+@@ -32,7 +32,15 @@ void *memset(void *s, int c, size_t count)
+ 	temp = count >> 2;
+ 	if (temp) {
+ 		long *ls = s;
+-#if defined(CONFIG_M68000) || defined(CONFIG_COLDFIRE)
++#if defined(CONFIG_M68000)
++		/* unrolled: the loop costs about as much as each store */
++		for (; temp >= 8; temp -= 8) {
++			*ls++ = c; *ls++ = c; *ls++ = c; *ls++ = c;
++			*ls++ = c; *ls++ = c; *ls++ = c; *ls++ = c;
++		}
++		for (; temp; temp--)
++			*ls++ = c;
++#elif defined(CONFIG_COLDFIRE)
+ 		for (; temp; temp--)
+ 			*ls++ = c;
+ #else
+diff --git a/arch/m68k/lib/muldi3.c b/arch/m68k/lib/muldi3.c
+new file mode 100644
+index 000000000..1a86053ca
+--- /dev/null
++++ b/arch/m68k/lib/muldi3.c
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * 64x64->64 multiply for CPUs without 32-bit multiply (68000). Replaces
++ * lib/muldi3.c, whose portable umul_ppmm costs about six __mulsi3 calls.
++ * The cross terms are skipped when a high half is zero, the common case
++ * (most 64-bit multiplies in the kernel have one operand under 2^32).
++ */
++#include <linux/export.h>
++#include <linux/math64.h>
++
++long long notrace __muldi3(long long u, long long v);
++
++long long notrace __muldi3(long long u, long long v)
++{
++	u64 a = u, b = v;
++	u32 al = a, ah = a >> 32, bl = b, bh = b >> 32;
++	u64 r = mul_u32_u32(al, bl);
++	u32 hi = r >> 32;
++
++	if (bh)
++		hi += al * bh;
++	if (ah)
++		hi += ah * bl;
++	return (long long)(((u64)hi << 32) | (u32)r);
++}
++EXPORT_SYMBOL(__muldi3);
+diff --git a/include/vdso/unaligned.h b/include/vdso/unaligned.h
+index 9076483c9..83f23e609 100644
+--- a/include/vdso/unaligned.h
++++ b/include/vdso/unaligned.h
+@@ -17,6 +17,24 @@
+  * expression rather than type, a pointer is used to avoid warnings about mixing
+  * the use of 0 and NULL. The void* cast silences ubsan warnings.
+  */
++#ifdef CONFIG_M68000
++/*
++ * The 68000 reads and writes words and longs at any even address, and gcc
++ * makes these memcpys into calls (it can't know the pointer is even): a
++ * get_user() or put_user() was a memcpy call. So even addresses directly.
++ */
++#define __get_unaligned_t(type, ptr) ({					\
++	type *__get_unaligned_ctrl_type __always_unused = NULL;		\
++	__unqual_scalar_typeof(*__get_unaligned_ctrl_type) __get_unaligned_val; \
++	if (sizeof(__get_unaligned_val) == 1 || !((unsigned long)(ptr) & 1)) \
++		__get_unaligned_val =					\
++			*(const typeof(__get_unaligned_val) *)(const void *)(ptr); \
++	else								\
++		__builtin_memcpy(&__get_unaligned_val, (void *)(ptr),	\
++				 sizeof(__get_unaligned_val));		\
++	__get_unaligned_val;						\
++})
++#else
+ #define __get_unaligned_t(type, ptr) ({					\
+ 	type *__get_unaligned_ctrl_type __always_unused = NULL;		\
+ 	__unqual_scalar_typeof(*__get_unaligned_ctrl_type) __get_unaligned_val; \
+@@ -24,6 +42,7 @@
+ 			 sizeof(__get_unaligned_val));			\
+ 	__get_unaligned_val;						\
+ })
++#endif
+ 
+ /**
+  * __put_unaligned_t - write an unaligned value to memory.
+@@ -35,10 +54,21 @@
+  * behavior from approaches like type punning that require -fno-strict-aliasing
+  * in order to be correct. The void* cast silences ubsan warnings.
+  */
++#ifdef CONFIG_M68000
++#define __put_unaligned_t(type, val, ptr) do {				\
++	type __put_unaligned_val = (val);				\
++	if (sizeof(__put_unaligned_val) == 1 || !((unsigned long)(ptr) & 1)) \
++		*(type *)(void *)(ptr) = __put_unaligned_val;		\
++	else								\
++		__builtin_memcpy((void *)(ptr), &__put_unaligned_val,	\
++				 sizeof(__put_unaligned_val));		\
++} while (0)
++#else
+ #define __put_unaligned_t(type, val, ptr) do {				\
+ 	type __put_unaligned_val = (val);				\
+ 	__builtin_memcpy((void *)(ptr), &__put_unaligned_val,		\
+ 			 sizeof(__put_unaligned_val));			\
+ } while (0)
++#endif
+ 
+ #endif /* __VDSO_UNALIGNED_H */

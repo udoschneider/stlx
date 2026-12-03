@@ -6,12 +6,14 @@
 #   -a ADDR   load address, hex (default from CONFIG_KERNELBASE in the
 #             build's .config, else 0x1000)
 #   -n VBLS   give up after this many frames (default 4000; mono is 71 Hz)
-#   -s FILE   also take a PNG screenshot of the ST screen at the end
+#   -s FILE   also take a PNG screenshot of the ST screen two frames before
+#             the budget ends (a kernel that powers off earlier leaves none)
 #   -l FILE   keep the full Hatari log here (default: a temp file, shown on failure)
 #   -m MACH   Hatari machine (default megaste), -c CLOCK (16), -r RAM MB (4)
 #
 # Exit status: 0 if "Linux version" appeared on the NatFeats console within
-# the frame budget, 1 if not, 2 on a usage or setup error.
+# the frame budget, 1 if not, 2 on a usage or setup error, 3 if the banner
+# appeared but the kernel panicked afterwards.
 #
 # How the kernel gets in: Hatari starts EmuTOS; a conditional breakpoint
 # fires after a few frames and the debugger loads the kernel binary at its
@@ -73,7 +75,12 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
 status=$?
 
 if grep -q "Linux version" "$log"; then
-  grep -E "Linux version|atarist:|stlx init:|Memory:|Freeing unused|Kernel panic|MemFree" "$log"
+  grep -E "Linux version|atarist:|stlx init:|Memory:|Freeing unused|Kernel panic|MemTotal|MemFree" "$log"
+  if grep -q "Kernel panic" "$log"; then
+    echo "kernel panicked; log tail:" >&2
+    grep -v "^WARN : Bus Error reading" "$log" | tail -n 40 >&2
+    exit 3
+  fi
   exit 0
 fi
 echo "no kernel banner within $vbls frames (hatari exit $status); log tail:" >&2

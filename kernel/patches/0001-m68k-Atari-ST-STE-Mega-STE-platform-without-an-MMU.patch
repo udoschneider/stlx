@@ -1,0 +1,843 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Thu, 3 Dec 2026 15:16:51 +0000
+Subject: [PATCH] m68k: Atari ST / STE / Mega STE platform without an MMU
+
+A new M68000 machine, CONFIG_ATARI_ST, next to the 68328 boards: separate
+from CONFIG_ATARI (the MMU kernel for TT and Falcon), the way the Mackerel
+boards are separate from Mackerel-30. arch/m68k/68000/atarist/ quiets the
+MFP, runs the tick on MFP Timer C (24576 Hz / 246, as atari/time.c), maps
+the 68000 autovectors and the 16 MFP vectors to irqs 1-7 and 8-23 with the
+numbering of <asm/atariints.h>, reports CPU exceptions on the console or as
+signals (the 68000 stacks no vector number, so each vector has a stub), and
+honours __ex_table so the NatFeats probe is safe on a real machine.
+
+HSYNC (level 2) stays masked: ALLOWINT, arch_irqs_disabled_flags and the
+idle stop also apply to ATARI_ST. NATFEAT/NFCON no longer require ATARI or
+an MMU so the ARAnyM/Hatari console gives early printk on the host.
+Kconfig.devices opens for ATARI_ST as well. The 68000 cpuflags ask gcc for
+strict alignment (nugget-linux); the compiler must honour it.
+
+atarist_defconfig: 4 MB minus the 32 KB screen, kernel at 0x1000, flat
+binaries, built-in initramfs, NatFeats console, no block layer yet.
+---
+ arch/m68k/68000/Makefile            |   4 +
+ arch/m68k/68000/atarist/Makefile    |   5 +
+ arch/m68k/68000/atarist/config.c    | 161 +++++++++++++++++++++
+ arch/m68k/68000/atarist/ints.c      | 209 ++++++++++++++++++++++++++++
+ arch/m68k/68000/atarist/vectors.S   |  96 +++++++++++++
+ arch/m68k/Kconfig.devices           |   4 +-
+ arch/m68k/Kconfig.machine           |  20 +++
+ arch/m68k/Makefile                  |   4 +-
+ arch/m68k/configs/atarist_defconfig |  69 +++++++++
+ arch/m68k/include/asm/atarist.h     | 102 ++++++++++++++
+ arch/m68k/include/asm/entry.h       |   2 +-
+ arch/m68k/include/asm/irqflags.h    |   2 +-
+ arch/m68k/kernel/process.c          |   2 +-
+ 13 files changed, 674 insertions(+), 6 deletions(-)
+ create mode 100644 arch/m68k/68000/atarist/Makefile
+ create mode 100644 arch/m68k/68000/atarist/config.c
+ create mode 100644 arch/m68k/68000/atarist/ints.c
+ create mode 100644 arch/m68k/68000/atarist/vectors.S
+ create mode 100644 arch/m68k/configs/atarist_defconfig
+ create mode 100644 arch/m68k/include/asm/atarist.h
+
+diff --git a/arch/m68k/68000/Makefile b/arch/m68k/68000/Makefile
+index 279560add..74928e901 100644
+--- a/arch/m68k/68000/Makefile
++++ b/arch/m68k/68000/Makefile
+@@ -10,7 +10,11 @@
+ 
+ # 68328, 68EZ328, 68VZ328
+ 
++ifdef CONFIG_ATARI_ST
++obj-y			+= entry.o atarist/
++else
+ obj-y			+= entry.o ints.o timers.o m68328.o
++endif
+ obj-$(CONFIG_ROM)	+= romvec.o
+ 
+ obj-$(CONFIG_DRAGEN2)	+= dragen2.o
+diff --git a/arch/m68k/68000/atarist/Makefile b/arch/m68k/68000/atarist/Makefile
+new file mode 100644
+index 000000000..671d2a050
+--- /dev/null
++++ b/arch/m68k/68000/atarist/Makefile
+@@ -0,0 +1,5 @@
++# SPDX-License-Identifier: GPL-2.0
++#
++# Atari ST / STE / Mega STE without an MMU
++#
++obj-y += config.o ints.o vectors.o
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+new file mode 100644
+index 000000000..aeead0aa8
+--- /dev/null
++++ b/arch/m68k/68000/atarist/config.c
+@@ -0,0 +1,161 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Atari ST / STE / Mega STE without an MMU: platform setup.
++ *
++ * The kernel is handed the machine by a TOS-side loader (or by the Hatari
++ * debugger) with interrupts off and the hardware as TOS left it. This file
++ * quiets the MFP, runs the system tick on MFP Timer C like TOS and the MMU
++ * Atari kernel do, and reports the kernel's footprint. Early console output
++ * goes to the host through the ARAnyM/Hatari NatFeats console
++ * (arch/m68k/emu/nfcon.c, "debug=nfcon" on the command line); on a real
++ * machine the NatFeats probe is an illegal instruction caught by the
++ * exception table, and there is no console until fbcon exists.
++ */
++
++#include <linux/types.h>
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/interrupt.h>
++#include <linux/irq.h>
++#include <linux/clocksource.h>
++#include <linux/timekeeping.h>
++#include <linux/mm.h>
++#include <asm/sections.h>
++#include <asm/machdep.h>
++#include <asm/natfeat.h>
++#include <asm/atarist.h>
++
++/*
++ * Timer C: 2.4576 MHz / 100 = 24576 Hz, reloaded every 246 counts gives
++ * 99.9 Hz, the same values arch/m68k/atari/time.c has used for decades.
++ */
++#define TIMER_C_PRESCALE	0x60	/* TCDCR bits 6-4: divide by 100 */
++#define TIMER_C_CLOCK_HZ	(MFP_CLOCK_HZ / 100)
++#define TIMER_C_RELOAD		246
++
++static u32 clk_total;
++static u8 last_timer_count;
++
++static irqreturn_t timer_c_handler(int irq, void *dev_id)
++{
++	unsigned long flags;
++
++	local_irq_save(flags);
++	do {
++		last_timer_count = MFP_TCDR;
++	} while (last_timer_count == 1);
++	clk_total += TIMER_C_RELOAD;
++	legacy_timer_tick(1);
++	local_irq_restore(flags);
++
++	return IRQ_HANDLED;
++}
++
++static u64 atarist_read_clk(struct clocksource *cs)
++{
++	unsigned long flags;
++	u8 count;
++	u32 ticks;
++
++	local_irq_save(flags);
++	/* monotonic even if read just as the counter wraps */
++	count = min(MFP_TCDR, last_timer_count);
++	last_timer_count = count;
++	ticks = TIMER_C_RELOAD - count;
++	ticks += clk_total;
++	local_irq_restore(flags);
++
++	return ticks;
++}
++
++static struct clocksource atarist_clk = {
++	.name	= "mfp-timer-c",
++	.rating	= 100,
++	.read	= atarist_read_clk,
++	.mask	= CLOCKSOURCE_MASK(32),
++	.flags	= CLOCK_SOURCE_IS_CONTINUOUS,
++};
++
++static void __init atarist_sched_init(void)
++{
++	MFP_TCDR = TIMER_C_RELOAD;
++	MFP_TCDCR = (MFP_TCDCR & 0x0f) | TIMER_C_PRESCALE;
++	if (request_irq(IRQ_ATARIST_TIMER_C, timer_c_handler, IRQF_TIMER,
++			"timer", NULL))
++		pr_err("atarist: cannot get Timer C interrupt\n");
++	clocksource_register_hz(&atarist_clk, TIMER_C_CLOCK_HZ);
++}
++
++/*
++ * Restart through TOS: its OS header is at *_sysbase and holds the reset
++ * handler at offset 4. If the loader did not leave a sane _sysbase, jump
++ * to the 256 KB ROM base of TOS 2.06 / EmuTOS and hope.
++ */
++static void atarist_reset(void)
++{
++	unsigned long sysbase = TOS_SYSBASE;
++	void (*reseth)(void);
++
++	local_irq_disable();
++	if (sysbase >= 0xe00000 && sysbase < 0x1000000 && !(sysbase & 1))
++		reseth = *(void (**)(void))(sysbase + 4);
++	else
++		reseth = (void (*)(void))0xe00000;
++	__asm__ __volatile__("reset" : : : "memory");
++	reseth();
++}
++
++void __init config_BSP(char *command, int len)
++{
++	/* Faults from here on are reported instead of bombing into TOS. */
++	atarist_install_exception_vectors();
++
++	/* Silence the MFP: no interrupts, no timers, automatic EOI, our vectors. */
++	MFP_IERA = 0;
++	MFP_IERB = 0;
++	MFP_IMRA = 0xff;
++	MFP_IMRB = 0xff;
++	MFP_IPRA = 0;
++	MFP_IPRB = 0;
++	MFP_ISRA = 0;
++	MFP_ISRB = 0;
++	MFP_TACR = 0;
++	MFP_TBCR = 0;
++	MFP_TCDCR = 0;
++	MFP_VR = MFP_VECTOR_BASE;	/* bit 3 clear: automatic end of interrupt */
++
++#ifdef CONFIG_ATARI_ST_MEGASTE
++	/* Mega STE: 16 MHz with the cache on. Harmless in Hatari, fatal on an ST. */
++	MSTE_CPU_CTRL = 0x03;
++#endif
++
++	mach_sched_init = atarist_sched_init;
++	mach_reset = atarist_reset;
++
++	/* NatFeats: reports the emulator if there is one, and gives it power off. */
++	nf_init();
++
++	pr_info("Atari ST (68000, no MMU) support, stlx\n");
++}
++
++/*
++ * The initiative's open question: does it fit in 4 MB? One line with the
++ * numbers that answer it, after everything the kernel allocates at boot.
++ * The init process reads MemFree once more after the init sections are
++ * released (that happens after this runs).
++ */
++static int __init atarist_report_footprint(void)
++{
++	struct sysinfo si;
++	unsigned long image = (unsigned long)__bss_start - (unsigned long)_stext;
++	unsigned long resident = (unsigned long)_end - (unsigned long)_stext;
++	unsigned long init = (unsigned long)__init_end - (unsigned long)__init_begin;
++
++	si_meminfo(&si);
++	pr_info("atarist: kernel image %lu KB loaded at %p, %lu KB resident with bss, %lu KB of it init; RAM %lu KB, free %lu KB before init\n",
++		image / 1024, _stext, resident / 1024, init / 1024,
++		(si.totalram << PAGE_SHIFT) / 1024,
++		(si.freeram << PAGE_SHIFT) / 1024);
++	return 0;
++}
++late_initcall_sync(atarist_report_footprint);
+diff --git a/arch/m68k/68000/atarist/ints.c b/arch/m68k/68000/atarist/ints.c
+new file mode 100644
+index 000000000..d7c0b376b
+--- /dev/null
++++ b/arch/m68k/68000/atarist/ints.c
+@@ -0,0 +1,209 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Atari ST (68000, no MMU): interrupt dispatch and CPU exceptions.
++ *
++ * Interrupt sources: the GLUE's HBL (level 2) and VBL (level 4) autovectors,
++ * and the MC68901 MFP at level 6 with its own 16 vectors. The MFP runs in
++ * automatic end-of-interrupt mode, as the MMU Atari kernel does, so there is
++ * nothing to acknowledge. HBL is kept masked by running at IPL 2
++ * (ALLOWINT in <asm/entry.h>): letting it through would be a 15 kHz storm.
++ * Autovectors are "masked" by pointing their vector at a bare rte; the only
++ * other mask the 68000 has is the IPL.
++ */
++
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/interrupt.h>
++#include <linux/irq.h>
++#include <linux/sched/signal.h>
++#include <linux/sched/debug.h>
++#include <linux/extable.h>
++#include <asm/traps.h>
++#include <asm/ptrace.h>
++#include <asm/machdep.h>
++#include <asm/setup.h>
++#include <asm/atarist.h>
++
++asmlinkage void system_call(void);
++asmlinkage irqreturn_t bad_interrupt(int, void *);
++
++extern const unsigned long atarist_exception_table[];
++extern const unsigned long atarist_autovector_stubs[7];
++extern const unsigned long atarist_mfp_stubs[16];
++extern unsigned long atarist_fault_addr;
++extern unsigned short atarist_fault_fc;
++
++/* vectors.S hands over the real vector number */
++asmlinkage void process_int(int vec, struct pt_regs *fp)
++{
++	int irq;
++
++	if (vec >= 25 && vec <= 31)
++		irq = IRQ_ATARIST_AUTO(vec - 24);
++	else if (vec >= MFP_VECTOR_BASE && vec < MFP_VECTOR_BASE + 16)
++		irq = IRQ_ATARIST_MFP(vec - MFP_VECTOR_BASE);
++	else {
++		pr_warn_ratelimited("atarist: interrupt on vector %d\n", vec);
++		return;
++	}
++	do_IRQ(irq, fp);
++}
++
++void atarist_set_autovector(unsigned int level, bool active)
++{
++	if (level < 1 || level > 7)
++		return;
++	_ramvec[24 + level] = active ?
++		(e_vector)atarist_autovector_stubs[level - 1] : atarist_rte;
++}
++
++/* Autovectors: masked by parking the vector on an rte. */
++static void auto_irq_unmask(struct irq_data *d)
++{
++	atarist_set_autovector(d->irq, true);
++}
++
++static void auto_irq_mask(struct irq_data *d)
++{
++	atarist_set_autovector(d->irq, false);
++}
++
++static struct irq_chip atarist_auto_chip = {
++	.name		= "ST-AUTO",
++	.irq_mask	= auto_irq_mask,
++	.irq_unmask	= auto_irq_unmask,
++};
++
++/* MFP channels: the interrupt enable registers, as atari_enable_irq() does. */
++static void mfp_irq_unmask(struct irq_data *d)
++{
++	unsigned int ch = d->irq - IRQ_ATARIST_MFP_FIRST;
++
++	if (ch < 8)
++		MFP_IERB |= 1 << ch;
++	else
++		MFP_IERA |= 1 << (ch - 8);
++}
++
++static void mfp_irq_mask(struct irq_data *d)
++{
++	unsigned int ch = d->irq - IRQ_ATARIST_MFP_FIRST;
++
++	if (ch < 8) {
++		MFP_IERB &= ~(1 << ch);
++		MFP_IPRB = ~(1 << ch);		/* drop a pending one */
++	} else {
++		MFP_IERA &= ~(1 << (ch - 8));
++		MFP_IPRA = ~(1 << (ch - 8));
++	}
++}
++
++static struct irq_chip atarist_mfp_chip = {
++	.name		= "ST-MFP",
++	.irq_mask	= mfp_irq_mask,
++	.irq_unmask	= mfp_irq_unmask,
++};
++
++/*
++ * Exceptions. A fault in the kernel is fatal unless an __ex_table entry
++ * covers it (the NatFeats detection relies on that on a real machine, where
++ * the 0x7300 opcode is an illegal instruction); a fault in a program is a
++ * signal.
++ */
++static const char * const exc_names[48] = {
++	[2] = "Bus error", [3] = "Address error", [4] = "Illegal instruction",
++	[5] = "Divide by zero", [6] = "CHK", [7] = "TRAPV",
++	[8] = "Privilege violation", [9] = "Trace", [10] = "Line A",
++	[11] = "Line F", [14] = "Format error", [15] = "Uninitialized interrupt",
++	[24] = "Spurious interrupt", [33] = "Trap 1", [47] = "Trap 15",
++};
++
++asmlinkage void atarist_exception_c(int vec, struct pt_regs *regs)
++{
++	const char *name = vec < 48 && exc_names[vec] ? exc_names[vec] : "Trap";
++	unsigned long addr = regs->pc;
++	int sig, code;
++
++	if (vec == VEC_BUSERR || vec == VEC_ADDRERR)
++		addr = atarist_fault_addr;
++
++	if (!user_mode(regs)) {
++		const struct exception_table_entry *fixup;
++
++		/* 68000 frames have no format word, so no fixup_exception() (MMU only) */
++		fixup = search_exception_tables(regs->pc);
++		if (fixup) {
++			regs->pc = fixup->fixup;
++			return;
++		}
++		pr_emerg("atarist: %s (vector %d) in kernel mode: pc=%08lx sr=%04x addr=%08lx fc=%x\n",
++			 name, vec, regs->pc, regs->sr, addr, atarist_fault_fc & 7);
++		show_regs(regs);
++		panic("%s in kernel mode", name);
++	}
++
++	switch (vec) {
++	case VEC_BUSERR:
++		sig = SIGBUS; code = BUS_ADRERR; break;
++	case VEC_ADDRERR:
++		sig = SIGBUS; code = BUS_ADRALN; break;
++	case VEC_ZERODIV:
++		sig = SIGFPE; code = FPE_INTDIV; break;
++	case VEC_CHK:
++	case VEC_TRAP:
++		sig = SIGFPE; code = FPE_INTOVF; break;
++	case VEC_PRIV:
++		sig = SIGILL; code = ILL_PRVOPC; break;
++	case VEC_TRACE:
++		sig = SIGTRAP; code = TRAP_TRACE; break;
++	case VEC_TRAP15:
++		sig = SIGTRAP; code = TRAP_BRKPT; break;
++	case VEC_TRAP1 ... VEC_TRAP14:
++		sig = SIGILL; code = ILL_ILLTRP; break;
++	default:
++		sig = SIGILL; code = ILL_ILLOPC; break;
++	}
++	pr_info_ratelimited("%s[%d]: %s at pc %08lx (addr %08lx), signal %d\n",
++			    current->comm, task_pid_nr(current), name,
++			    regs->pc, addr, sig);
++	force_sig_fault(sig, code, (void __user *)addr);
++}
++
++/* Early, from config_BSP(), so a fault during setup is reported, not bombed. */
++void __init atarist_install_exception_vectors(void)
++{
++	const unsigned long *p;
++
++	for (p = atarist_exception_table; *p; p += 2)
++		_ramvec[p[0]] = (e_vector)p[1];
++}
++
++void __init trap_init(void)
++{
++	int i;
++
++	/* Nothing TOS left behind stays reachable. */
++	for (i = 0; i < 256; i++)
++		_ramvec[i] = (e_vector)bad_interrupt;
++	atarist_install_exception_vectors();
++
++	/* autovectors start parked; a request_irq() unparks them */
++	for (i = 1; i <= 7; i++)
++		atarist_set_autovector(i, false);
++
++	_ramvec[VEC_SYS] = system_call;			/* trap #0 */
++
++	for (i = 0; i < 16; i++)
++		_ramvec[MFP_VECTOR_BASE + i] = (e_vector)atarist_mfp_stubs[i];
++}
++
++void __init init_IRQ(void)
++{
++	int i;
++
++	for (i = 1; i <= 7; i++)
++		irq_set_chip_and_handler(IRQ_ATARIST_AUTO(i), &atarist_auto_chip,
++					 handle_simple_irq);
++	for (i = IRQ_ATARIST_MFP_FIRST; i <= IRQ_ATARIST_MFP_LAST; i++)
++		irq_set_chip_and_handler(i, &atarist_mfp_chip, handle_simple_irq);
++}
+diff --git a/arch/m68k/68000/atarist/vectors.S b/arch/m68k/68000/atarist/vectors.S
+new file mode 100644
+index 000000000..b227cb538
+--- /dev/null
++++ b/arch/m68k/68000/atarist/vectors.S
+@@ -0,0 +1,96 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Atari ST (68000, no MMU): interrupt and exception entry stubs.
++ *
++ * The 68000 stacks only SR and PC, no vector number, so every vector that
++ * the kernel wants to tell apart gets its own stub. Interrupt stubs build
++ * pt_regs and call process_int() (ints.c) with the vector number; the
++ * exception stubs do the same for atarist_exception_c(). Bus and address
++ * errors (vectors 2 and 3) stack 8 more bytes in front of SR and PC:
++ * function code word, access address, instruction register. The stub saves
++ * the access address and drops them, leaving the plain frame that the
++ * common exit path (ret_from_exception in 68000/entry.S) expects.
++ *
++ * Shape after arch/m68k/68000/mackerel_entry.S (Colin Maykish) and the
++ * nugget-linux Mac Plus port; written for the ST.
++ */
++
++#include <linux/linkage.h>
++#include <asm/entry.h>
++
++.text
++
++.macro IRQ_STUB vec
++ENTRY(atarist_irq_\vec)
++	SAVE_ALL_INT
++	movel	%sp,%sp@-		/* pt_regs */
++	movel	#\vec,%sp@-		/* vector number */
++	jbsr	process_int
++	addql	#8,%sp
++	jra	ret_from_exception
++.endm
++
++/* autovectors 1-7 (vectors 25-31) and the 16 MFP vectors 64-79 */
++.irp vec, 25,26,27,28,29,30,31
++	IRQ_STUB \vec
++.endr
++.irp vec, 64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79
++	IRQ_STUB \vec
++.endr
++
++/* An interrupt nobody wants: HBL and VBL until a driver asks for them. */
++ENTRY(atarist_rte)
++	rte
++
++.macro EXC_STUB vec, group0=0
++ENTRY(atarist_exc_\vec)
++	.if \group0
++	movel	%sp@(2),atarist_fault_addr
++	movew	%sp@(0),atarist_fault_fc
++	addql	#8,%sp			/* leave SR + PC */
++	.endif
++	SAVE_ALL_INT
++	movel	%sp,%sp@-		/* pt_regs */
++	movel	#\vec,%sp@-		/* vector number */
++	jbsr	atarist_exception_c
++	addql	#8,%sp
++	jra	ret_from_exception
++.endm
++
++	EXC_STUB 2, 1			/* bus error */
++	EXC_STUB 3, 1			/* address error */
++.irp vec, 4,5,6,7,8,9,10,11,14,15,24,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47
++	EXC_STUB \vec
++.endr
++
++	.data
++	.align	2
++	.globl	atarist_fault_addr
++atarist_fault_addr:
++	.long	0
++	.globl	atarist_fault_fc
++atarist_fault_fc:
++	.word	0
++	.word	0
++
++/* (vector, handler) pairs for atarist_install_exception_vectors(), zero-terminated */
++	.section .rodata
++	.align	2
++	.globl	atarist_exception_table
++atarist_exception_table:
++.irp vec, 2,3,4,5,6,7,8,9,10,11,14,15,24,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47
++	.long	\vec, atarist_exc_\vec
++.endr
++	.long	0
++
++/* interrupt stubs, indexed by vector - 25 and vector - 64 */
++	.globl	atarist_autovector_stubs
++atarist_autovector_stubs:
++.irp vec, 25,26,27,28,29,30,31
++	.long	atarist_irq_\vec
++.endr
++	.globl	atarist_mfp_stubs
++atarist_mfp_stubs:
++.irp vec, 64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79
++	.long	atarist_irq_\vec
++.endr
+diff --git a/arch/m68k/Kconfig.devices b/arch/m68k/Kconfig.devices
+index e6e3efac1..81ca048cb 100644
+--- a/arch/m68k/Kconfig.devices
++++ b/arch/m68k/Kconfig.devices
+@@ -1,5 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0
+-if MMU
++if MMU || ATARI_ST
+ 
+ config ARCH_MAY_HAVE_PC_FDC
+ 	bool
+@@ -28,7 +28,7 @@ config PROC_HARDWARE
+ 
+ config NATFEAT
+ 	bool "ARAnyM emulator support"
+-	depends on ATARI
++	depends on ATARI || ATARI_ST
+ 	help
+ 	  This option enables support for ARAnyM native features, such as
+ 	  access to a disk image as /dev/hda.
+diff --git a/arch/m68k/Kconfig.machine b/arch/m68k/Kconfig.machine
+index cff990c31..9ef772f23 100644
+--- a/arch/m68k/Kconfig.machine
++++ b/arch/m68k/Kconfig.machine
+@@ -3,6 +3,26 @@ comment "Machine Types"
+ 
+ if M68KCLASSIC
+ 
++config ATARI_ST
++	bool "Atari ST / STE / Mega STE (68000, no MMU)"
++	depends on M68000
++	help
++	  Support for the 68000-based Atari ST, STE and Mega STE without an
++	  MMU. The kernel is loaded by a TOS program (or the Hatari debugger),
++	  takes over the machine and runs the system tick on MFP Timer C. Early
++	  console output goes through the ARAnyM/Hatari NatFeats console.
++	  This is separate from ATARI, which is the MMU kernel for TT, Falcon
++	  and Medusa.
++
++config ATARI_ST_MEGASTE
++	bool "Mega STE: switch to 16 MHz with cache at boot"
++	depends on ATARI_ST
++	default y
++	help
++	  Write 3 to the Mega STE CPU control register ($ffff8e21) during
++	  platform setup. Say N for a kernel that must also run on an ST or
++	  STE, where that register does not exist and the write bus-errors.
++
+ config AMIGA
+ 	bool "Amiga support"
+ 	depends on MMU
+diff --git a/arch/m68k/Makefile b/arch/m68k/Makefile
+index 0abcf994c..4543ab89a 100644
+--- a/arch/m68k/Makefile
++++ b/arch/m68k/Makefile
+@@ -37,7 +37,9 @@ cpuflags-$(CONFIG_M68040)	= -m68040
+ endif
+ cpuflags-$(CONFIG_M68030)	=
+ cpuflags-$(CONFIG_M68020)	=
+-cpuflags-$(CONFIG_M68000)	= -m68000
++# A 68000 takes an address error on a word or long access to an odd address;
++# keep gcc from merging adjacent byte stores into one (nugget-linux found this).
++cpuflags-$(CONFIG_M68000)	= -m68000 $(call cc-option,-mstrict-align) $(call cc-option,-fno-store-merging)
+ cpuflags-$(CONFIG_M5441x)	= $(call cc-option,-mcpu=54455,-mcfv4e)
+ cpuflags-$(CONFIG_M54xx)	= $(call cc-option,-mcpu=5475,-m5200)
+ cpuflags-$(CONFIG_M5407)	= $(call cc-option,-mcpu=5407,-m5200)
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+new file mode 100644
+index 000000000..00b1f1daa
+--- /dev/null
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -0,0 +1,69 @@
++CONFIG_DEFAULT_HOSTNAME="atarist"
++CONFIG_LOG_BUF_SHIFT=13
++CONFIG_CC_OPTIMIZE_FOR_SIZE=y
++CONFIG_LD_DEAD_CODE_DATA_ELIMINATION=y
++CONFIG_BASE_SMALL=y
++CONFIG_EXPERT=y
++# CONFIG_MULTIUSER is not set
++# CONFIG_FHANDLE is not set
++# CONFIG_EPOLL is not set
++# CONFIG_SIGNALFD is not set
++# CONFIG_TIMERFD is not set
++# CONFIG_EVENTFD is not set
++# CONFIG_AIO is not set
++# CONFIG_IO_URING is not set
++# CONFIG_ADVISE_SYSCALLS is not set
++# CONFIG_MEMBARRIER is not set
++# CONFIG_FUTEX is not set
++# CONFIG_POSIX_TIMERS is not set
++# CONFIG_RSEQ is not set
++# CONFIG_CROSS_MEMORY_ATTACH is not set
++# CONFIG_KALLSYMS is not set
++CONFIG_BLK_DEV_INITRD=y
++# CONFIG_RD_GZIP is not set
++# CONFIG_RD_BZIP2 is not set
++# CONFIG_RD_LZMA is not set
++# CONFIG_RD_XZ is not set
++# CONFIG_RD_LZO is not set
++# CONFIG_RD_LZ4 is not set
++# CONFIG_RD_ZSTD is not set
++# CONFIG_MMU is not set
++CONFIG_M68KCLASSIC=y
++CONFIG_ATARI_ST=y
++CONFIG_RAMBASE=0x0
++CONFIG_RAMSIZE=0x3F8000
++CONFIG_VECTORBASE=0x0
++CONFIG_KERNELBASE=0x1000
++CONFIG_NATFEAT=y
++CONFIG_NFCON=y
++# CONFIG_BLOCK is not set
++# CONFIG_BINFMT_ELF_FDPIC is not set
++CONFIG_BINFMT_FLAT=y
++# CONFIG_COREDUMP is not set
++CONFIG_SLUB_TINY=y
++# CONFIG_VM_EVENT_COUNTERS is not set
++# CONFIG_FW_LOADER is not set
++# CONFIG_INPUT is not set
++# CONFIG_SERIO is not set
++# CONFIG_VT is not set
++# CONFIG_UNIX98_PTYS is not set
++# CONFIG_LEGACY_PTYS is not set
++# CONFIG_HW_RANDOM is not set
++# CONFIG_DEVMEM is not set
++# CONFIG_DNOTIFY is not set
++# CONFIG_INOTIFY_USER is not set
++CONFIG_PROC_FS=y
++# CONFIG_SYSCTL is not set
++# CONFIG_SYSFS is not set
++# CONFIG_SYMBOLIC_ERRNAME is not set
++# CONFIG_DEBUG_MISC is not set
++CONFIG_PANIC_ON_OOPS=y
++CONFIG_BOOTPARAM=y
++CONFIG_BOOTPARAM_STRING="debug=nfcon console=nfcon"
++CONFIG_INIT_STACK_NONE=y
++# CONFIG_SECCOMP is not set
++# CONFIG_HID_SUPPORT is not set
++# CONFIG_USB_SUPPORT is not set
++# CONFIG_HWMON is not set
++# CONFIG_NVMEM is not set
++# CONFIG_DEBUG_KERNEL is not set
+diff --git a/arch/m68k/include/asm/atarist.h b/arch/m68k/include/asm/atarist.h
+new file mode 100644
+index 000000000..4aec9ac45
+--- /dev/null
++++ b/arch/m68k/include/asm/atarist.h
+@@ -0,0 +1,102 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Atari ST / STE / Mega STE without an MMU: the little the no-MMU platform
++ * code needs to know about the hardware. The full chip set description for
++ * the MMU Ataris (TT, Falcon) is <asm/atarihw.h>; it is not used here
++ * because it pulls in the bootinfo and kmap machinery of the MMU kernel.
++ * Register numbering follows that header and <asm/atariints.h> so the two
++ * stay interchangeable: MFP channel n is Linux irq 8 + n, as on the TT.
++ */
++#ifndef _M68K_ATARIST_H
++#define _M68K_ATARIST_H
++
++#include <linux/types.h>
++#include <linux/linkage.h>
++
++#define ST_REG8(addr)	(*(volatile u8 *)(addr))
++
++/* MC68901 MFP, odd byte addresses from 0xfffffa01 */
++#define MFP_BASE	0xfffffa01
++#define MFP_GPIP	ST_REG8(MFP_BASE + 0x00)
++#define MFP_AER		ST_REG8(MFP_BASE + 0x02)
++#define MFP_DDR		ST_REG8(MFP_BASE + 0x04)
++#define MFP_IERA	ST_REG8(MFP_BASE + 0x06)
++#define MFP_IERB	ST_REG8(MFP_BASE + 0x08)
++#define MFP_IPRA	ST_REG8(MFP_BASE + 0x0a)
++#define MFP_IPRB	ST_REG8(MFP_BASE + 0x0c)
++#define MFP_ISRA	ST_REG8(MFP_BASE + 0x0e)
++#define MFP_ISRB	ST_REG8(MFP_BASE + 0x10)
++#define MFP_IMRA	ST_REG8(MFP_BASE + 0x12)
++#define MFP_IMRB	ST_REG8(MFP_BASE + 0x14)
++#define MFP_VR		ST_REG8(MFP_BASE + 0x16)
++#define MFP_TACR	ST_REG8(MFP_BASE + 0x18)
++#define MFP_TBCR	ST_REG8(MFP_BASE + 0x1a)
++#define MFP_TCDCR	ST_REG8(MFP_BASE + 0x1c)
++#define MFP_TADR	ST_REG8(MFP_BASE + 0x1e)
++#define MFP_TBDR	ST_REG8(MFP_BASE + 0x20)
++#define MFP_TCDR	ST_REG8(MFP_BASE + 0x22)
++#define MFP_TDDR	ST_REG8(MFP_BASE + 0x24)
++
++/* MFP timer clock: 2.4576 MHz */
++#define MFP_CLOCK_HZ	2457600
++
++/*
++ * The MFP's 16 interrupt channels, in its priority order. IERB/IPRB/ISRB/
++ * IMRB bit n is channel n, the A registers hold channels 8-15 in bits 0-7.
++ */
++#define MFP_CH_BUSY	0	/* GPIP 0: Centronics busy */
++#define MFP_CH_DCD	1	/* GPIP 1 */
++#define MFP_CH_CTS	2	/* GPIP 2 */
++#define MFP_CH_BLITTER	3	/* GPIP 3 */
++#define MFP_CH_TIMER_D	4
++#define MFP_CH_TIMER_C	5
++#define MFP_CH_ACIA	6	/* GPIP 4: IKBD and MIDI ACIAs */
++#define MFP_CH_FDC	7	/* GPIP 5: FDC / ACSI DMA */
++#define MFP_CH_TIMER_B	8
++#define MFP_CH_TXERR	9
++#define MFP_CH_TXEMPTY	10
++#define MFP_CH_RXERR	11
++#define MFP_CH_RXFULL	12
++#define MFP_CH_TIMER_A	13
++#define MFP_CH_RI	14	/* GPIP 6 */
++#define MFP_CH_MONO	15	/* GPIP 7: monochrome monitor detect */
++
++/* Where the kernel puts the MFP vectors: 0x40-0x4f, as TOS does */
++#define MFP_VECTOR_BASE	0x40
++
++/*
++ * Linux irq numbers. 1-7 are the 68000 autovector levels (the ST uses
++ * level 2 for HBL and level 4 for VBL; the MFP interrupts at level 6 but
++ * with its own vectors). 8-23 are the MFP channels, numbered as in
++ * <asm/atariints.h>. NR_IRQS is 32 on a no-MMU kernel.
++ */
++#define IRQ_ATARIST_AUTO(level)	(level)
++#define IRQ_ATARIST_HBL		IRQ_ATARIST_AUTO(2)
++#define IRQ_ATARIST_VBL		IRQ_ATARIST_AUTO(4)
++#define IRQ_ATARIST_MFP(ch)	(8 + (ch))
++#define IRQ_ATARIST_TIMER_D	IRQ_ATARIST_MFP(MFP_CH_TIMER_D)
++#define IRQ_ATARIST_TIMER_C	IRQ_ATARIST_MFP(MFP_CH_TIMER_C)
++#define IRQ_ATARIST_ACIA	IRQ_ATARIST_MFP(MFP_CH_ACIA)
++#define IRQ_ATARIST_FDC		IRQ_ATARIST_MFP(MFP_CH_FDC)
++#define IRQ_ATARIST_TIMER_B	IRQ_ATARIST_MFP(MFP_CH_TIMER_B)
++#define IRQ_ATARIST_TIMER_A	IRQ_ATARIST_MFP(MFP_CH_TIMER_A)
++#define IRQ_ATARIST_MFP_FIRST	IRQ_ATARIST_MFP(0)
++#define IRQ_ATARIST_MFP_LAST	IRQ_ATARIST_MFP(15)
++
++/* Mega STE: bit 0 selects 16 MHz, bit 1 enables the cache */
++#define MSTE_CPU_CTRL	ST_REG8(0xffff8e21)
++
++/* TOS system variables that survive into the kernel (not touched by it) */
++#define TOS_SYSBASE	(*(volatile unsigned long *)0x4f2)
++
++struct pt_regs;
++
++/* vectors.S and ints.c */
++void atarist_rte(void);
++void atarist_install_exception_vectors(void);
++void atarist_set_autovector(unsigned int level, bool active);
++asmlinkage void process_int(int vec, struct pt_regs *fp);
++asmlinkage void atarist_exception_c(int vec, struct pt_regs *regs);
++void trap_init(void);
++
++#endif /* _M68K_ATARIST_H */
+diff --git a/arch/m68k/include/asm/entry.h b/arch/m68k/include/asm/entry.h
+index 86cba7c19..83d408903 100644
+--- a/arch/m68k/include/asm/entry.h
++++ b/arch/m68k/include/asm/entry.h
+@@ -33,7 +33,7 @@
+  */
+ 
+ /* the following macro is used when enabling interrupts */
+-#if defined(MACH_ATARI_ONLY)
++#if defined(MACH_ATARI_ONLY) || defined(CONFIG_ATARI_ST)
+ 	/* block out HSYNC = ipl 2 on the atari */
+ #define ALLOWINT	(~0x500)
+ #else
+diff --git a/arch/m68k/include/asm/irqflags.h b/arch/m68k/include/asm/irqflags.h
+index 3799a2481..e705f32fd 100644
+--- a/arch/m68k/include/asm/irqflags.h
++++ b/arch/m68k/include/asm/irqflags.h
+@@ -65,7 +65,7 @@ static inline void arch_local_irq_restore(unsigned long flags)
+ 
+ static inline bool arch_irqs_disabled_flags(unsigned long flags)
+ {
+-	if (MACH_IS_ATARI) {
++	if (MACH_IS_ATARI || IS_ENABLED(CONFIG_ATARI_ST)) {
+ 		/* Ignore HSYNC = ipl 2 on Atari */
+ 		return (flags & ~(ALLOWINT | 0x200)) != 0;
+ 	}
+diff --git a/arch/m68k/kernel/process.c b/arch/m68k/kernel/process.c
+index f5a07a70e..05c23ba8c 100644
+--- a/arch/m68k/kernel/process.c
++++ b/arch/m68k/kernel/process.c
+@@ -45,7 +45,7 @@ asmlinkage void ret_from_kernel_thread(void);
+ 
+ void arch_cpu_idle(void)
+ {
+-#if defined(MACH_ATARI_ONLY)
++#if defined(MACH_ATARI_ONLY) || defined(CONFIG_ATARI_ST)
+ 	/* block out HSYNC on the atari (falcon) */
+ 	__asm__("stop #0x2200" : : : "cc");
+ #else
