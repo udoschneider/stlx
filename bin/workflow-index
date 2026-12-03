@@ -1,0 +1,1452 @@
+#!/usr/bin/env python3
+"""Generate the three workflow index files from per-item YAML frontmatter.
+
+The indexes are **derived projections** of the source of truth that lives in
+each item's frontmatter -- not hand-maintained documents. This script rebuilds
+all three deterministically (no LLM step) so they can be gitignored and
+regenerated on demand, which is what keeps multi-worktree merge conflicts from
+committed, wholesale-regenerated index files off the table.
+
+Files generated:
+
+  * project/workflow/thoughts/_MAP.md -- `File | Summary`, sorted by filename.
+    The summary is each thought's `summary:` frontmatter field, the only
+    editorial, non-derivable input (see `missing_summary`).
+  * project/workflow/thoughts/_DEPS.md -- `File | Refinement | Downstream Pull |
+    Cluster | Type`, sorted by downstream-pull desc then filename. Downstream
+    pull = count of backlog/ + active/ items naming the thought in
+    `depends_on:` (direct mentions only, no transitive walk).
+  * project/workflow/backlog/_DEPS.md -- two tables. Actionable (no unmet deps)
+    and Blocked (with a "Waiting on" column). A dep is *met* when a file with
+    that slug exists in active/ or completed/.
+
+Usage:
+
+    bin/workflow-index                  generate and write all three files
+    bin/workflow-index --check          validate sources, write nothing
+    bin/workflow-index --root DIR       project subdirectory (default "project")
+    bin/workflow-index vault            resolve and print the sparring vault root
+    bin/workflow-index sweep TOKEN...   search every prior-art corpus for TOKENs
+    bin/workflow-index sweep --full ... same, without eliding long index rows
+    bin/workflow-index links            fail on any dangling citation
+    bin/workflow-index links --fix      apply the mechanical repairs, report the rest
+
+`links` checks every citation into the pipeline and the memory files in the
+tracked tree: a bare stage path (`completed/20260101_foo.md`) must resolve or
+carry `(pruned)`, and a `` `project/lessons.md` § "Heading" `` citation must
+name a heading that exists exactly once. It is a separate command, never part
+of `--check`, so nothing starts failing until a project wires it into its gate.
+Exit codes: 0 clean, 1 findings, 2 could not run. Per-project file selection
+lives in the committed `project/workflow/links.json`.
+
+`sweep` is the prior-art check a spar runs *before* its first round. It reports
+each corpus separately under the question only that corpus answers, because the
+recorded failure mode is substitution rather than omission -- checking the
+pipeline feels like checking for prior art, and quietly discharges the instinct
+to check the reference tree, the lessons, and the vault. It prints matching
+*lines*, never filenames, and reports an unreachable vault as an error rather
+than as an empty result.
+
+`--check` validates the *committed source* (every thoughts/*.md parses and
+carries a `summary:`) rather than the generated files, which are gitignored and
+so cannot be validated in CI.
+
+Deliberately stdlib-only: no PyYAML, no package install, no virtualenv. The
+frontmatter dialect this pipeline uses is a small, closed subset of YAML --
+plain scalars, flow sequences, and block scalars -- and hand-parsing it is
+cheaper than making every consuming project carry a dependency. See
+`parse_frontmatter` for the exact subset and its limits.
+
+Exit codes: 0 success, 1 validation failure, 2 usage error.
+"""
+
+import json
+import os
+import posixpath
+import re
+import sys
+
+DEFAULT_ROOT = "project"
+EM_DASH = "—"
+STAGES = ("thoughts", "backlog", "active", "completed")
+# Every directory the pipeline needs to exist. Wider than STAGES: nothing is
+# ever *generated* into rejected/ or inbox/, but a stage you cannot see is a
+# stage nobody files into.
+SCAFFOLD = STAGES + ("rejected", "inbox")
+# Rank orders the pipeline stages so a slug present in several dirs resolves to
+# the furthest one it has reached.
+STAGE_RANK = {"thoughts": 0, "backlog": 1, "active": 2, "completed": 3}
+INDEX_FILES = ("_MAP.md", "_DEPS.md", "_INDEX.md")
+
+KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):[ \t]*(.*)$")
+DATE_PREFIX_RE = re.compile(r"^\d{8}_")
+
+# Written into project/workflow/ when absent. It belongs there rather than in
+# the repository root .gitignore: nothing has to merge into a file the user
+# owns, it is committed so everyone who clones inherits the rules, and the
+# paths are relative so they survive the tree moving.
+#
+# This has to be emitted by the generator, not merely shipped, because it is a
+# dotfile -- and packagers drop dotfiles. Shipping it alone would mean the
+# files documented as ignored were only ignored on some install paths, which is
+# worse than not claiming it at all: someone commits a local vault path or a
+# generated index on the strength of documentation that was true elsewhere.
+GITIGNORE = """\
+# Managed by the workflow pipeline. Written on first run if absent, and never
+# overwritten afterwards — edit freely.
+
+# Machine-local: holds an absolute path to your knowledge vault, which is
+# meaningless — and mildly disclosing — on anyone else's machine.
+config.json
+
+# Derived projections of per-item frontmatter, rebuilt on demand by
+# bin/workflow-index. Committing them is what produces the merge conflicts
+# this design exists to avoid: every branch regenerates the whole table, so
+# two branches touching any item conflict across the entire file.
+thoughts/_MAP.md
+thoughts/_DEPS.md
+backlog/_DEPS.md
+"""
+
+# Files a consumer owns and accumulates content in. They are created when
+# absent and NEVER overwritten -- a reinstall that replaced one would destroy
+# real work, which is what happened to a consumer's scrap.md before these moved
+# out of the copied payload and in here.
+#
+# They live as literals rather than as files in the package because every
+# packaging path that copies a directory copies it *over* whatever is there.
+# The only version of this guarantee that survives an unknown packager is one
+# the artifact enforces itself.
+SEEDS = {
+    "project/scrap.md": """\
+# Scrap
+
+Scratch pad for unfiled notes. Run `/process-scrap` to triage.
+""",
+    "project/lessons.md": """\
+# Lessons Learned
+
+> Orphan entries that didn't cluster into a dedicated reference doc. Each of these either stands alone, or is waiting for companion lessons to justify extraction. Once a group of lessons shares a topic, promote them into a reference doc and leave a pointer here.
+
+Run `/prune-lessons` periodically to triage entries into references, code comments, or the bin.
+
+Entries are grouped under a topic heading (`## Development Environment`, `## Testing`, …) and each lesson is an `###` heading phrased as the takeaway, not the symptom:
+
+### A one-line title stating the rule, not the incident
+
+The body explains what happened, why the obvious reading was wrong, and what to do instead. Keep the concrete detail — the specific error text, the exact command — because that is what makes the lesson findable later.
+""",
+    "project/reference/_INDEX.md": """\
+# Reference Index
+
+Topic-based reference docs for this project. Each entry summarizes what the doc covers and when to consult it — in enough detail that the agent can rule a doc *out* without opening it, which is the whole reason this index exists.
+
+Maintained by `/prune-lessons`, which promotes clusters of related lessons out of `project/lessons.md` into a synthesized reference doc here and adds its entry in the same pass. **No orphan references:** a doc without an entry is invisible, and an entry without a doc is a dangling pointer.
+
+This file starts empty. It fills as lessons accumulate and cluster — a reference doc extracted before there is anything to synthesize is just a lesson with more ceremony.
+
+## Entry format
+
+```markdown
+## filename.md
+
+**Topic:** <one-line topic>
+**Covers:** <2-3 lines on scope — what's inside, what decisions or patterns are captured>
+**Consult when:** <the situation where the agent should reach for it>
+```
+
+<!-- Entries go below, alphabetically by filename. -->
+""",
+    "project/workflow/README.local.md": """\
+# Workflow Pipeline — local overlay
+
+Project-specific mechanics for this repository. Read alongside `README.md`; **this file wins on conflict.**
+
+`README.md` is installed from the `workflow-pipeline` package and replaced wholesale on every update. This file is never touched by it, so anything true only of *this* project belongs here — and nothing else does.
+
+**The test for whether something belongs here:** would it be true in a different project using the same pipeline? If yes, it belongs upstream in the package, not in this file. An overlay that accumulates general rules is just a slower fork.
+
+Delete any heading below that doesn't apply. An empty overlay is a perfectly good overlay.
+
+## Commands
+
+The spec refers to regenerating the indexes, sweeping the prior art, and resolving the sparring vault without naming how, because that differs per project. Name it here if yours differs from the default:
+
+- **Regenerate indexes:** `bin/workflow-index`
+- **Sweep the prior art before a spar:** `bin/workflow-index sweep <token> ...`
+- **Resolve the vault root:** `bin/workflow-index vault`
+
+## Close-out
+
+The spec states the obligations at close-out — walk each `## Acceptance criteria` bullet before an item may move to `completed/`, and record an intervention level per closure — but names nothing that performs them. Name yours here: the skill or command, what it walks, and where the intervention record is written.
+
+## Instrumentation
+
+If you keep a durable record of closures, cadences, or intervention levels, say where it lives and what reads it. The pipeline works without any of this.
+
+## Domain vocabulary
+
+The spec's examples are deliberately generic. If your domain has canonical terms that a sparring stance should reason in — the "domain canonicality" stance in particular — name them here so a spar can be held to them.
+
+## Anything else this project does differently
+
+Worktree conventions, symlinked machine-local config, extra stages, house rules on filenames. Keep each entry short and say *why*, not just *what* — the why is what survives contact with a change.
+""",
+}
+
+
+# --- Frontmatter parsing ------------------------------------------------
+
+
+def extract_frontmatter(content):
+    """Return the YAML block of a leading `---` fence, or None if there is none.
+
+    Mirrors the delimiter rule the pipeline has always used: the document must
+    open with `---` on its own first line, and the block ends at the next line
+    beginning with `---`. A file with an opening fence and no closing one has
+    no frontmatter at all rather than one running to EOF -- that keeps a
+    truncated edit from silently swallowing the whole document.
+    """
+    if not content.startswith("---\n"):
+        return None
+    rest = content[4:]
+    idx = rest.find("\n---")
+    if idx == -1:
+        return None
+    return rest[:idx]
+
+
+def parse_frontmatter(path):
+    """Parse a file's frontmatter into a dict of str -> str | list[str].
+
+    Handles exactly the three value forms this pipeline uses:
+
+      key: plain scalar        -> str (surrounding quotes and a trailing
+                                  ` # comment` stripped, as YAML would)
+      key: [a, b]              -> list[str] (flow sequence; `[]` -> [])
+      key: | / >  + indented   -> str (block scalar, lines joined with newlines)
+
+    Anything outside that subset -- nested mappings, block sequences, anchors,
+    multi-document streams -- is not understood, and its key is skipped rather
+    than guessed at. A missing or unreadable file yields {}, which downstream
+    surfaces as `missing_summary` for a thought instead of a crash.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            content = handle.read()
+    except OSError:
+        return {}
+
+    yaml = extract_frontmatter(content)
+    if yaml is None:
+        return {}
+
+    meta = {}
+    lines = yaml.split("\n")
+    i = 0
+    while i < len(lines):
+        match = KEY_RE.match(lines[i])
+        if not match:
+            i += 1
+            continue
+        key, raw = match.group(1), match.group(2).strip()
+        i += 1
+
+        if raw[:1] in ("|", ">"):
+            meta[key], i = _read_block(lines, i)
+        elif raw.startswith("["):
+            meta[key] = _parse_flow_list(raw)
+        else:
+            meta[key] = _scalar(raw)
+    return meta
+
+
+def _read_block(lines, i):
+    """Consume the indented body of a block scalar starting at line `i`.
+
+    Both `|` (literal) and `>` (folded) are read the same way, keeping raw line
+    breaks. That is safe here because every consumer of a block scalar in this
+    pipeline is `cell()`, which collapses all newlines to single spaces -- so
+    literal and folded converge on identical output and the distinction cannot
+    leak into a generated file.
+    """
+    body = []
+    while i < len(lines):
+        line = lines[i]
+        if line.strip() == "":
+            body.append("")
+            i += 1
+            continue
+        if not line[:1].isspace():
+            break
+        body.append(line.strip())
+        i += 1
+    while body and body[-1] == "":
+        body.pop()
+    return "\n".join(body), i
+
+
+def _parse_flow_list(raw):
+    inner = raw[1:raw.rindex("]")] if "]" in raw else raw[1:]
+    return [item for item in (_scalar(p.strip()) for p in inner.split(",")) if item]
+
+
+def _scalar(raw):
+    raw = re.sub(r"\s+#.*$", "", raw).strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+        return raw[1:-1]
+    return raw
+
+
+# --- Source loading & validation ----------------------------------------
+
+
+def stage_dir(root, stage):
+    return os.path.join(root, "workflow", stage)
+
+
+def slug_of(filename):
+    """Strip the `.md` suffix and the `YYYYMMDD_` date prefix.
+
+    The slug, not the filename, is the identity `depends_on:` uses -- so an item
+    keeps its identity across stage moves, which rewrite the date prefix.
+    """
+    name = filename[:-3] if filename.endswith(".md") else filename
+    return DATE_PREFIX_RE.sub("", name)
+
+
+def list_md(directory):
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        return []
+    return [e for e in entries if e.endswith(".md") and e not in INDEX_FILES]
+
+
+def restore_own_exec_bit():
+    """Make this file executable again if a packager stripped the bit.
+
+    Observed in the wild: an install landed the script mode 0644, so
+    `bin/workflow-index` -- the command the docs and every index-reading skill
+    name -- failed with "permission denied", while `python3 bin/workflow-index`
+    worked. Since reaching this line means the script is already running, it can
+    repair the condition for every later invocation.
+    """
+    try:
+        path = os.path.abspath(__file__)
+        mode = os.stat(path).st_mode
+        if not mode & 0o111:
+            os.chmod(path, mode | 0o755)
+    except OSError:
+        # A read-only checkout is a legitimate state. The script still works
+        # when invoked through the interpreter, so this is not worth failing on.
+        pass
+
+
+def ensure_scaffold(root):
+    """Create any missing stage directory, returning the ones created.
+
+    The pipeline's directories are carried between projects as `.gitkeep`
+    files, and packagers routinely drop those: a `**/*` glob skips dotfiles
+    unless explicitly told otherwise, so a tool can copy a package faithfully
+    and silently leave every stage directory behind. Observed in the wild --
+    an install landed all six visible files and none of the six `.gitkeep`s,
+    which is indistinguishable from success until someone looks for
+    `rejected/` and it is not there.
+
+    Creating them here makes the scaffold self-healing on every install path,
+    including ones this package will never know about. It runs only on a
+    generate, never on `--check`, so a validation pass stays read-only.
+    """
+    created = []
+    for stage in SCAFFOLD:
+        path = stage_dir(root, stage)
+        if not os.path.isdir(path):
+            os.makedirs(path, exist_ok=True)
+            created.append(path)
+
+    ignore = os.path.join(root, "workflow", ".gitignore")
+    if not os.path.exists(ignore):
+        write_file(ignore, GITIGNORE)
+        created.append(ignore)
+
+    # `root` is the project subdirectory; the seed keys are repo-relative, so
+    # they resolve against its parent.
+    repo = os.path.dirname(os.path.abspath(root))
+    for relative, body in SEEDS.items():
+        path = os.path.join(repo, relative)
+        if not os.path.exists(path):
+            write_file(path, body)
+            created.append(relative)
+
+    return created
+
+
+def load_sources(root):
+    sources = []
+    for stage in STAGES:
+        directory = stage_dir(root, stage)
+        for filename in list_md(directory):
+            sources.append(
+                {
+                    "file": filename,
+                    "slug": slug_of(filename),
+                    "dir": stage,
+                    "meta": parse_frontmatter(os.path.join(directory, filename)),
+                }
+            )
+    return sources
+
+
+def validate(sources):
+    """Only thoughts carry the editorial `summary:`.
+
+    A thought without one is a hard error: inventing an empty summary would
+    mask an author forgetting the single input the map cannot derive.
+    """
+    problems = []
+    for source in sources:
+        if source["dir"] != "thoughts":
+            continue
+        summary = source["meta"].get("summary")
+        if not isinstance(summary, str) or summary.strip() == "":
+            problems.append({"file": source["file"], "reason": "missing_summary"})
+    return problems
+
+
+# --- Cell rendering -----------------------------------------------------
+
+
+def field(value):
+    """A table cell from a single-line frontmatter value; em-dash for absent."""
+    return value if isinstance(value, str) and value != "" else EM_DASH
+
+
+def gates(value):
+    if isinstance(value, list) and value:
+        return ", ".join(str(v) for v in value)
+    return EM_DASH
+
+
+def cell(value):
+    """Render a summary verbatim as table-cell text, markdown escapes intact.
+
+    Newlines from a block scalar collapse to single spaces so the row stays on
+    one physical line; a markdown table cell cannot contain a line break.
+    """
+    if not isinstance(value, str):
+        return EM_DASH
+    return " ".join(part.strip() for part in value.split("\n") if part.strip() != "")
+
+
+def depends_on(source):
+    value = source["meta"].get("depends_on")
+    return [str(v) for v in value] if isinstance(value, list) else []
+
+
+# --- Index writers ------------------------------------------------------
+
+
+def write_thoughts_map(root, sources):
+    rows = "\n".join(
+        "| {} | {} |".format(s["file"], cell(s["meta"].get("summary")))
+        for s in sorted(
+            (s for s in sources if s["dir"] == "thoughts"), key=lambda s: s["file"]
+        )
+    )
+    content = (
+        "# Thought Map\n"
+        "\n"
+        "> Auto-generated summary index of all thoughts. Rebuild when thoughts"
+        " are added, modified, or removed/promoted.\n"
+        "\n"
+        "| File | Summary |\n"
+        "|------|---------|\n"
+        "{}\n".format(rows)
+    )
+    path = os.path.join(root, "workflow", "thoughts", "_MAP.md")
+    write_file(path, content)
+    return path
+
+
+def downstream_pull(sources):
+    """Direct mentions only -- no transitive walk through other thoughts.
+
+    A thought's pull is how many backlog/active items name its slug, which is a
+    measure of what is actually waiting on it. Following the graph transitively
+    would inflate an upstream thought's score with pull it does not itself hold.
+    """
+    counts = {}
+    for source in sources:
+        if source["dir"] in ("backlog", "active"):
+            for slug in depends_on(source):
+                counts[slug] = counts.get(slug, 0) + 1
+    return counts
+
+
+def write_thoughts_deps(root, sources):
+    pull = downstream_pull(sources)
+    thoughts = [s for s in sources if s["dir"] == "thoughts"]
+
+    def row(source):
+        count = pull.get(source["slug"], 0)
+        cells = [
+            source["file"],
+            field(source["meta"].get("refinement_state")),
+            str(count),
+            field(source["meta"].get("cluster")),
+            field(source["meta"].get("type")),
+        ]
+        return (-count, source["file"]), "| " + " | ".join(cells) + " |"
+
+    rows = "\n".join(
+        rendered
+        for _, rendered in sorted((row(s) for s in thoughts), key=lambda r: r[0])
+    )
+    content = (
+        "# Thoughts Dependency Index\n"
+        "\n"
+        "> Auto-generated advisory view of thoughts ranked by promotion signal."
+        " Rebuild when thoughts are added, modified, or promoted/rejected.\n"
+        "\n"
+        "Schema and rationale: see `project/workflow/README.md`"
+        ' § "Thoughts Dependency Index".\n'
+        "\n"
+        "| File | Refinement | Downstream Pull | Cluster | Type |\n"
+        "|------|------------|-----------------|---------|------|\n"
+        "{}\n".format(rows)
+    )
+    path = os.path.join(root, "workflow", "thoughts", "_DEPS.md")
+    write_file(path, content)
+    return path
+
+
+def location_index(sources):
+    """Map each slug to the furthest stage a file with that slug has reached."""
+    location = {}
+    for source in sources:
+        current = location.get(source["slug"])
+        if current is None or STAGE_RANK[source["dir"]] > STAGE_RANK[current]:
+            location[source["slug"]] = source["dir"]
+    return location
+
+
+def unmet_deps(source, location):
+    """Deps that resolve to a still-pending tracked item, with their stage.
+
+    You can only be blocked by something the pipeline can actually wait on. A
+    dep sitting in active/ or completed/ is met -- work is underway or done. A
+    dep resolving nowhere (a loose conceptual name, or a slug renamed since) is
+    treated as met too, because there is no tracked item to block on; the
+    alternative is a permanently blocked row nobody can unblock.
+    """
+    return [
+        (slug, location.get(slug, "missing"))
+        for slug in depends_on(source)
+        if location.get(slug, "missing") in ("backlog", "thoughts")
+    ]
+
+
+def backlog_row(source):
+    """The five leading cells shared by both tables.
+
+    The Blocked table appends its own "Waiting on" cell and closing pipe.
+    """
+    cells = [
+        source["file"],
+        field(source["meta"].get("priority")),
+        field(source["meta"].get("band")),
+        gates(source["meta"].get("gates")),
+        field(source["meta"].get("type")),
+    ]
+    return "| " + " | ".join(cells) + " |"
+
+
+def write_backlog_deps(root, sources):
+    location = location_index(sources)
+    items = sorted(
+        (s for s in sources if s["dir"] in ("backlog", "active")),
+        key=lambda s: s["file"],
+    )
+
+    actionable = [s for s in items if not unmet_deps(s, location)]
+    blocked = [s for s in items if unmet_deps(s, location)]
+
+    a_body = "\n".join(backlog_row(s) for s in actionable)
+    b_body = "\n".join(
+        backlog_row(s)
+        + " "
+        + ", ".join(
+            "`{}` ({})".format(slug, loc) for slug, loc in unmet_deps(s, location)
+        )
+        + " |"
+        for s in blocked
+    )
+
+    content = (
+        "# Backlog Dependency Index\n"
+        "\n"
+        "> Auto-generated advisory view of dependencies between backlog/active"
+        " items. Rebuild when items are added, modified, or promoted.\n"
+        "\n"
+        "## Actionable\n"
+        "\n"
+        "Items with no unmet dependencies — ready to pick up.\n"
+        "\n"
+        "| File | Priority | Band | Gates | Type |\n"
+        "|------|----------|------|-------|------|\n"
+        "{}\n"
+        "\n"
+        "## Blocked\n"
+        "\n"
+        "| File | Priority | Band | Gates | Type | Waiting on |\n"
+        "|------|----------|------|-------|------|------------|\n"
+        "{}\n".format(a_body, b_body)
+    )
+    path = os.path.join(root, "workflow", "backlog", "_DEPS.md")
+    write_file(path, content)
+    return path
+
+
+def write_file(path, content):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(content)
+
+
+# --- Vault resolution ---------------------------------------------------
+
+
+def resolve_vault(root):
+    """Resolve the sparring vault root, distinguishing all three failure modes.
+
+    Reading config.json directly cannot detect the third case -- a `vault_root`
+    naming a directory that no longer exists -- and that is precisely the one
+    that turns a moved vault into a permanently silent sparring step. Each
+    error carries its own fix.
+    """
+    path = os.path.join(root, "workflow", "config.json")
+    if not os.path.isfile(path):
+        return None, (
+            "No {}.\n"
+            "  Fix: cp {}.example {} and set vault_root.".format(path, path, path)
+        )
+    try:
+        with open(path, encoding="utf-8") as handle:
+            config = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return None, (
+            "{} is not readable JSON ({}).\n"
+            "  Fix: repair it, or recreate it from the .example.".format(path, exc)
+        )
+
+    vault_root = (config.get("vault_root") or "").strip()
+    if not vault_root:
+        return None, (
+            "{} has no vault_root.\n"
+            "  Fix: set vault_root to your local knowledge-vault"
+            " directory.".format(path)
+        )
+    if not os.path.isdir(vault_root):
+        return None, (
+            "vault_root {} does not exist.\n"
+            "  Fix: point vault_root at the vault's current"
+            " location.".format(vault_root)
+        )
+    return vault_root, None
+
+
+# --- Prior-art sweep ----------------------------------------------------
+
+# The corpora a spar must check before its first round, each paired with the
+# question only it answers. The pairing is the point: the recorded failure is
+# not a bad grep but a *substituted* one -- running the pipeline sweep feels
+# like "I checked for prior art" and silently discharges the instinct to check
+# the others. Sections carrying four different questions cannot collapse into
+# one undifferentiated "I grepped".
+#
+# `reference` is here because a pipeline-only sweep sees decisions *in flight*
+# and misses decisions *already made*, and presenting a settled, documented
+# requirement as a fresh insight is worse than missing a thought.
+SWEEP_CORPORA = (
+    ("pipeline", "has this project already decided this?", ("workflow",)),
+    ("reference", "has it already been written down as settled?", ("reference",)),
+    ("lessons", "has this bitten us before?", ("lessons.md",)),
+)
+SWEEP_VAULT = ("vault", "has the maintainer already read about this?")
+# Matches _MAP.md's own summary budget: enough of a row to decide whether to
+# open the file, which is the only decision this output supports. Rows are the
+# payload -- a listing that shows filenames instead is the `-l` failure this
+# sweep exists to make impossible, so lines are never suppressed, only elided.
+SWEEP_SNIPPET = 240
+SWEEP_MAX_HITS = 40
+# Attachments and build output, not notes.
+SWEEP_SKIP_DIRS = (".obsidian", ".trash", ".git", "node_modules", "_build", "deps")
+
+
+def iter_markdown(paths):
+    """Yield every .md file under the given files and directories, sorted."""
+    for path in paths:
+        if os.path.isfile(path):
+            yield path
+        elif os.path.isdir(path):
+            for dirpath, dirnames, filenames in os.walk(path):
+                dirnames[:] = sorted(
+                    name
+                    for name in dirnames
+                    if not name.startswith(".") and name not in SWEEP_SKIP_DIRS
+                )
+                for name in sorted(filenames):
+                    if name.endswith(".md"):
+                        yield os.path.join(dirpath, name)
+
+
+def search_corpus(paths, needles):
+    """Case-insensitively find every line matching any needle.
+
+    Returns (hits, per-needle counts). Hits carry the line itself, never just
+    the filename: a summary index exists precisely to hold the topic when the
+    filename does not, so a files-with-matches result throws away the signal
+    the index was built to carry.
+    """
+    hits = []
+    counts = dict.fromkeys(needles, 0)
+    for path in iter_markdown(paths):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for lineno, line in enumerate(handle, 1):
+                    lowered = line.lower()
+                    matched = [needle for needle in needles if needle in lowered]
+                    if not matched:
+                        continue
+                    hits.append((path, lineno, line.strip()))
+                    for needle in matched:
+                        counts[needle] += 1
+        except OSError:
+            continue
+    return hits, counts
+
+
+def render_hits(hits, full):
+    """Format one corpus's hits, eliding the tail rather than the lines."""
+    lines = []
+    for path, lineno, text in hits[:SWEEP_MAX_HITS]:
+        if not full and len(text) > SWEEP_SNIPPET:
+            text = text[:SWEEP_SNIPPET] + " …"
+        lines.append("  {}:{}: {}".format(path, lineno, text))
+    remaining = len(hits) - SWEEP_MAX_HITS
+    if remaining > 0:
+        lines.append(
+            "  … {} more in this corpus. Narrow the tokens, or re-run with"
+            " --full and read them.".format(remaining)
+        )
+    return lines
+
+
+def sweep(root, tokens, full):
+    """Sweep every prior-art corpus for the tokens and report per corpus.
+
+    One command rather than a documented list of greps, because the documented
+    list is what gets half-run: the vault step has been skipped in whole
+    sessions, and an unreachable vault reads identically to an empty one. Here
+    every corpus is either reported with a count or reported as broken.
+
+    Returns (report, vault_error) so the caller can exit non-zero on a vault
+    that could not be searched while still printing everything it did search.
+    """
+    needles = [token.lower() for token in tokens]
+    out = ["Prior-art sweep — tokens: {}".format(", ".join(tokens)), ""]
+    hit_totals = dict.fromkeys(needles, 0)
+
+    sections = [
+        (label, question, [os.path.join(root, part) for part in parts])
+        for label, question, parts in SWEEP_CORPORA
+    ]
+
+    vault_root, vault_error = resolve_vault(root)
+    if vault_root:
+        sections.append((SWEEP_VAULT[0], SWEEP_VAULT[1], [vault_root]))
+
+    for label, question, paths in sections:
+        hits, counts = search_corpus(paths, needles)
+        for needle, count in counts.items():
+            hit_totals[needle] += count
+        out.append("{} — {}".format(label.upper(), question))
+        out.append("  {} hit(s) across {}".format(len(hits), ", ".join(paths)))
+        out.extend(render_hits(hits, full))
+        out.append("")
+
+    if vault_error:
+        # Loud rather than absent. This is why the sweep prints a report rather
+        # than returning a list: a silently unsearched vault turns a spar's
+        # narrowed fact base into something nobody can see was narrowed.
+        out.append("{} — {}".format(SWEEP_VAULT[0].upper(), SWEEP_VAULT[1]))
+        out.append("  !! NOT SEARCHED — the vault is unreachable.")
+        out.extend("  " + line for line in vault_error.splitlines())
+        out.append(
+            "  Say so in the dialogue before continuing: this spar has no"
+            " prior-notes check."
+        )
+        out.append("")
+
+    dead = [token for token, needle in zip(tokens, needles) if hit_totals[needle] == 0]
+    if dead:
+        # A token drawn from the prompt rather than the subject matter -- a
+        # vendor, a library, a phrase coined one sentence ago -- is new to the
+        # repo by construction, so its clean result reads exactly like "no
+        # prior art" while carrying no information at all.
+        out.append(
+            "Zero hits anywhere: {}. A token taken from the prompt rather than"
+            " the subject matter is new to the repo by construction, so that"
+            " result is uninformative — re-run with tokens for what the thing"
+            " *does* and what it would replace.".format(", ".join(dead))
+        )
+        out.append("")
+
+    out.append(
+        "Axes worth a second pass: the topic's domain nouns; the solution's"
+        " mechanism (gate, oracle, validator, importer, cache); and the bare"
+        " name of any existing tool this extends."
+    )
+    return "\n".join(out) + "\n", vault_error
+
+
+# --- Citation check (`links`) -------------------------------------------
+
+# Pipeline files move between stages and get pruned by design, and memory
+# entries get triaged away by /prune-lessons. Every one of those operations
+# leaves the citations pointing at it dangling, in code comments as often as in
+# docs -- a prune of 16 completed docs once left ~60 behind. This check makes a
+# dangling citation a gate failure instead of something the next reader trips
+# over.
+#
+# Two citation forms, because those are the forms people actually write:
+#
+#   * a bare stage path -- `completed/20260101_foo.md`, with or without `.md`
+#     and the `project/workflow/` prefix. It must resolve at exactly that path
+#     or carry the `(pruned)` marker. A markdown-link-only checker misses these
+#     entirely: in one consumer all 87 dead references were bare paths.
+#   * a memory section -- `` `project/lessons.md` § "Heading" ``. The heading
+#     must exist, at any level, exactly once. A `#fragment` link is the rare
+#     form; the prose `§` form outnumbered it ~90 to 1, which is why the quoted
+#     form is the one checked, and an unquoted `§` is itself a finding.
+
+LINK_STAGES = ("thoughts", "backlog", "active", "completed", "rejected")
+# Closed records are history: their citations were true when written, and the
+# pipeline never rewrites a closed record. Live files get repaired; a repair
+# changes where a pointer leads, not what the section said.
+LINK_CLOSED = ("completed", "rejected")
+LINK_CONFIG_KEYS = ("exclude", "extensions")
+# The canonical marker, plus two older prose forms that say the same thing, so
+# --fix never stacks a second marker onto a sentence that already has one.
+PRUNED_RE = re.compile(r"\A`?(?:\s*\(pruned\b|,\s*pruned\b)")
+HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+# The heading in straight, curly, or backslash-escaped quotes -- the last is
+# how a `§ "…"` citation looks inside a double-quoted string in source code.
+_QUOTED = r'(?:"([^"\n]*)"|“([^”\n]*)”|\\"([^"\n]*?)\\")'
+# What may follow a memory path: an optional closing backtick, then `§`, then
+# the quoted heading. No quoted group means unquoted.
+SECTION_RE = re.compile(r"\A`?\s*§\s*" + _QUOTED + "?")
+# A sibling memory file named without its `reference/` prefix, as a reference
+# doc naturally cites its neighbours.
+SIBLING_RE = re.compile(r"(?<![\w/.\-])(?<!\]\()([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.md)")
+# A leading section number: `3. `, `1.4 `, `§2 `. At most three digits in the
+# first part, so a version heading (`2026.3 changes`) is content, not a number.
+SECTION_NUMBER_RE = re.compile(r"\A(?:§\s*)?\d{1,3}(?:\.\d+)*\.?(?:\s+|\Z)")
+
+
+def quoted_heading(match, first=1):
+    """The heading text of a `_QUOTED` match, or None when unquoted."""
+    for group in range(first, first + 3):
+        if match.group(group) is not None:
+            return match.group(group)
+    return None
+
+
+def _unnumbered(text):
+    return SECTION_NUMBER_RE.sub("", text, count=1)
+
+
+def _prefix_matches(headings, stem, key=lambda h: h):
+    if not stem:
+        return []
+    found = []
+    for h in headings:
+        k = key(h)
+        if k.startswith(stem) and (
+            len(k) == len(stem) or not (k[len(stem)].isalnum() or k[len(stem)] == "_")
+        ):
+            found.append(h)
+    return found
+
+
+def heading_matches(headings, cited):
+    """The headings a `§ "…"` citation names: exact, else a unique prefix.
+
+    People cite a long heading by its first words (`§ "Caching"` for
+    `## Caching and gate scheduling`) -- in one consumer 66 of 109 non-exact
+    citations were exactly that, and unambiguous. A prefix counts only at a
+    word boundary, so `§ "Cach"` does not, and a trailing `…` / `...` marks a
+    deliberate truncation rather than part of the text. An exact match wins
+    outright, so a heading that is a prefix of a longer sibling stays citable.
+
+    Only when the text as written matches nothing, the matcher relaxes in
+    tiers, each tried exact-then-prefix: ignore a leading section number on
+    both sides (`§ "Async timing"`, `§ "3. Async timing"` and
+    `§ "4. Async timing"` all name `## 4. Async timing` -- renumbering a doc
+    must not break its citations, and adopting this check must not force a
+    project to strip numbers from every memory file), then also ignore case
+    (`§ "existing corpus"` mid-sentence). Trailing `,` `.` `;` `:` inside the
+    quotes is punctuation of the citing sentence, not of the heading. Tiered,
+    so a citation that resolved (or was ambiguous) before keeps that verdict.
+    """
+    exact = [h for h in headings if h == cited]
+    if exact:
+        return exact
+    stem = re.sub(r"\s*(…|\.\.\.)\s*$", "", cited)
+    found = _prefix_matches(headings, stem)
+    if found:
+        return found
+    loose = re.sub(r"[,.;:]+$", "", stem)
+    for key in (_unnumbered, lambda t: _unnumbered(t).casefold()):
+        found = [h for h in headings if key(h) == key(loose)]
+        if found:
+            return found
+        found = _prefix_matches(headings, key(loose), key=key)
+        if found:
+            return found
+    return []
+
+
+class LinksError(Exception):
+    """The check could not run. Distinct from findings: exit 2, never 1."""
+
+
+def _git(repo, *args):
+    import subprocess
+
+    try:
+        done = subprocess.run(
+            ("git",) + args, cwd=repo, capture_output=True, text=True
+        )
+    except OSError as error:
+        raise LinksError("git is not available: {}".format(error))
+    if done.returncode != 0:
+        raise LinksError(
+            "git {} failed: {}".format(" ".join(args), done.stderr.strip())
+        )
+    return done.stdout
+
+
+def links_config(root):
+    path = os.path.join(root, "workflow", "links.json")
+    if not os.path.exists(path):
+        return {"exclude": [], "extensions": None}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise LinksError("{} is unreadable: {}".format(path, error))
+    if not isinstance(data, dict):
+        raise LinksError("{} must hold a JSON object".format(path))
+    # A typo'd key ("excludes") silently scanning everything is the quiet
+    # failure; refusing it is the loud one.
+    unknown = sorted(set(data) - set(LINK_CONFIG_KEYS))
+    if unknown:
+        raise LinksError(
+            "{}: unknown key(s) {}; allowed: {}".format(
+                path, ", ".join(unknown), ", ".join(LINK_CONFIG_KEYS)
+            )
+        )
+    for key in LINK_CONFIG_KEYS:
+        value = data.get(key)
+        if value is not None and not (
+            isinstance(value, list) and all(isinstance(v, str) for v in value)
+        ):
+            raise LinksError("{}: `{}` must be a list of strings".format(path, key))
+    return {"exclude": data.get("exclude") or [], "extensions": data.get("extensions")}
+
+
+def _excluded(path, patterns):
+    import fnmatch
+
+    for pattern in patterns:
+        if pattern.endswith("/") and path.startswith(pattern):
+            return True
+        if fnmatch.fnmatch(path, pattern):
+            return True
+    return False
+
+
+class Links:
+    """One scan of a repository's citations, plus the repairs --fix may make."""
+
+    def __init__(self, root):
+        self.root = root
+        self.repo = os.path.dirname(os.path.abspath(root))
+        # Repo-relative spelling of the project dir, so `--root docs` checks
+        # `docs/workflow/...` citations rather than a hardcoded `project/`.
+        self.project = os.path.relpath(os.path.abspath(root), self.repo).replace(
+            os.sep, "/"
+        )
+        self.workflow = self.project + "/workflow"
+        self.config = links_config(root)
+        p = re.escape(self.project + "/")
+        w = re.escape(self.workflow + "/")
+        boundary = r"(?<![\w/.\-])(?<!\]\()"
+        self.stage_re = re.compile(
+            boundary
+            + r"((?:{})?({})/(\d{{8}}_[a-z0-9_]+)(\.md)?)".format(
+                w, "|".join(LINK_STAGES)
+            )
+        )
+        self.memory_re = re.compile(
+            boundary
+            + r"((?:{})?(lessons\.md|scrap\.md|reference/[A-Za-z0-9_./-]+?\.md))".format(p)
+        )
+        self.stage_index = self._stage_index()
+        self._headings = {}
+
+    # -- what exists ----------------------------------------------------
+
+    def _stage_index(self):
+        """Map each date-less slug to every stage path carrying it.
+
+        Built from the tree, not git, so the generated `_MAP.md`/`_DEPS.md`
+        (gitignored) and a clean checkout give the same verdict.
+        """
+        index = {}
+        for stage in LINK_STAGES:
+            directory = os.path.join(self.root, "workflow", stage)
+            for name in sorted(list_md(directory)):
+                if DATE_PREFIX_RE.match(name):
+                    index.setdefault(slug_of(name), []).append(
+                        "{}/{}/{}".format(self.workflow, stage, name)
+                    )
+        return index
+
+    def memory_files(self):
+        files = []
+        for name in ("lessons.md", "scrap.md"):
+            if os.path.isfile(os.path.join(self.root, name)):
+                files.append("{}/{}".format(self.project, name))
+        ref = os.path.join(self.root, "reference")
+        for path in iter_markdown([ref]):
+            files.append(os.path.relpath(path, self.repo).replace(os.sep, "/"))
+        return files
+
+    def headings(self, rel):
+        """Heading texts of a markdown file, any level, code fences skipped."""
+        if rel not in self._headings:
+            found = []
+            path = os.path.join(self.repo, rel)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as handle:
+                    fenced = False
+                    for line in handle:
+                        if FENCE_RE.match(line):
+                            fenced = not fenced
+                            continue
+                        if fenced:
+                            continue
+                        match = HEADING_RE.match(line.rstrip("\n"))
+                        if match:
+                            found.append(match.group(1))
+            except OSError:
+                found = None
+            self._headings[rel] = found
+        return self._headings[rel]
+
+    # -- what gets scanned ----------------------------------------------
+
+    def sources(self):
+        listed = _git(self.repo, "ls-files", "-z")
+        skip_dirs = tuple("{}/{}/".format(self.workflow, s) for s in LINK_CLOSED)
+        # Installed from the package and replaced on every update, so a finding
+        # in it is unfixable here; its example citations name docs that exist
+        # only in the package's illustrations.
+        spec = self.workflow + "/README.md"
+        # This script is installed and tracked too, and its documentation
+        # cites example docs; scanning it would flag -- and --fix rewrite --
+        # those examples in every consumer.
+        me = os.path.realpath(__file__)
+        extensions = self.config["extensions"]
+        for rel in sorted(filter(None, listed.split("\0"))):
+            if rel.startswith(skip_dirs) or rel == spec:
+                continue
+            if os.path.realpath(os.path.join(self.repo, rel)) == me:
+                continue
+            if _excluded(rel, self.config["exclude"]):
+                continue
+            if extensions is not None and os.path.splitext(rel)[1] not in extensions:
+                continue
+            path = os.path.join(self.repo, rel)
+            try:
+                with open(path, "rb") as handle:
+                    data = handle.read()
+            except OSError:
+                continue
+            if b"\0" in data:
+                continue
+            yield rel, data.decode("utf-8", errors="replace")
+
+    # -- the check ------------------------------------------------------
+
+    def check(self):
+        findings = []
+        files = citations = 0
+        for rel, body in self.sources():
+            files += 1
+            for number, line in enumerate(body.split("\n"), 1):
+                for match in self.stage_re.finditer(line):
+                    citations += 1
+                    finding = self._check_stage(rel, number, line, match)
+                    if finding:
+                        findings.append(finding)
+                taken = []  # spans of path citations, `§ "…"` included
+                for match in self.memory_re.finditer(line):
+                    rest = line[match.end():]
+                    section = SECTION_RE.match(rest)
+                    taken.append((match.start(), match.end() + (section.end() if section else 0)))
+                    if not section or "§" not in section.group(0):
+                        continue
+                    citations += 1
+                    finding = self._check_memory(
+                        rel, number, match.group(1), section,
+                        self._canonical_memory(match.group(1)))
+                    if finding:
+                        findings.append(finding)
+                if rel.startswith(self.project + "/reference/"):
+                    for match in SIBLING_RE.finditer(line):
+                        if any(a <= match.start() < b for a, b in taken):
+                            continue
+                        section = SECTION_RE.match(line[match.end():])
+                        if not section or "§" not in section.group(0):
+                            continue
+                        target = posixpath.normpath(
+                            posixpath.join(posixpath.dirname(rel), match.group(1)))
+                        # A sibling that does not exist is most likely not a
+                        # memory file at all (`README.md § "Install"`).
+                        if not os.path.isfile(os.path.join(self.repo, target)):
+                            continue
+                        taken.append((match.start(), match.end() + section.end()))
+                        citations += 1
+                        finding = self._check_memory(
+                            rel, number, match.group(1), section, target)
+                        if finding:
+                            findings.append(finding)
+        return findings, files, citations
+
+    def numbered(self):
+        """Memory files with numbered headings: (file, count). A warning only.
+
+        Allowed -- the matcher ignores the number -- but a bare in-doc `§3`
+        still goes stale silently on a renumber, which no check can see.
+        """
+        out = []
+        for rel in self.memory_files():
+            count = sum(1 for h in self.headings(rel) or [] if SECTION_NUMBER_RE.match(h))
+            if count:
+                out.append((rel, count))
+        return out
+
+    def _check_stage(self, rel, number, line, match):
+        citation, stage, name = match.group(1), match.group(2), match.group(3)
+        if PRUNED_RE.match(line[match.end():]):
+            return None
+        path = "{}/{}/{}.md".format(self.workflow, stage, name)
+        if os.path.isfile(os.path.join(self.repo, path)):
+            return None
+        candidates = self.stage_index.get(slug_of(name), [])
+        if len(candidates) == 1:
+            kind, detail = "moved", candidates[0]
+        elif candidates:
+            kind, detail = "ambiguous", ", ".join(candidates)
+        else:
+            kind, detail = "dangling", path
+        return {
+            "kind": kind, "file": rel, "line": number,
+            "citation": citation, "slug": slug_of(name), "detail": detail,
+        }
+
+    def _canonical_memory(self, citation):
+        if citation.startswith(self.project + "/"):
+            return citation
+        return "{}/{}".format(self.project, citation)
+
+    def _check_memory(self, rel, number, citation, section, target):
+        heading = quoted_heading(section)
+        base = {"file": rel, "line": number, "citation": citation, "heading": heading}
+        if heading is None:
+            return dict(base, kind="unquoted", detail='use § "Exact heading text"')
+        found = self.headings(target)
+        if found is None:
+            return dict(base, kind="missing-file", detail=target)
+        count = len(heading_matches(found, heading))
+        if count == 1:
+            return None
+        if count > 1:
+            return dict(base, kind="ambiguous-heading",
+                        detail='"{}" matches {} headings in {}'.format(heading, count, target))
+        elsewhere = [f for f in self.memory_files() if f != target
+                     and len(heading_matches(self.headings(f) or [], heading)) == 1]
+        detail = '"{}" not in {}'.format(heading, target)
+        if len(elsewhere) == 1:
+            return dict(base, kind="moved-heading", detail=detail, target=elsewhere[0])
+        return dict(base, kind="missing-heading", detail=detail)
+
+    # -- repairs --------------------------------------------------------
+
+    def deleted_slugs(self):
+        """Slugs git history shows were deleted from some stage path.
+
+        The evidence --fix needs before it may write `(pruned)`: a slug with no
+        such history is a typo or a conceptual reference, and marking it pruned
+        would record a falsehood. Matched by slug, because a citation usually
+        names the stage the doc was in when cited, not the `completed/` path
+        (with its new date) that was finally deleted.
+        """
+        if _git(self.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+            raise LinksError(
+                "--fix needs full history to tell a pruned doc from a typo, and"
+                " this clone is shallow.\n  Fix: git fetch --unshallow, then"
+                " re-run."
+            )
+        out = _git(self.repo, "log", "--no-renames", "--diff-filter=D",
+                   "--name-only", "--format=", "--", self.workflow)
+        slugs = set()
+        for path in out.splitlines():
+            name = os.path.basename(path)
+            if DATE_PREFIX_RE.match(name):
+                slugs.add(slug_of(name))
+        return slugs
+
+    def _reshape(self, citation, target):
+        if not citation.endswith(".md"):
+            target = target[:-3]
+        prefix = self.workflow + "/"
+        if not citation.startswith(prefix):
+            target = target[len(prefix):]
+        return target
+
+    def _reshape_memory(self, citation, target):
+        prefix = self.project + "/"
+        return target if citation.startswith(prefix) else target[len(prefix):]
+
+    def repairs(self, findings):
+        """Pick the mechanical repairs. Everything else is left for a human."""
+        needs_history = any(f["kind"] == "dangling" for f in findings)
+        deleted = self.deleted_slugs() if needs_history else set()
+        chosen = []
+        for f in findings:
+            if f["kind"] == "moved":
+                chosen.append((f, "repoint", self._reshape(f["citation"], f["detail"])))
+            elif f["kind"] == "dangling" and f["slug"] in deleted:
+                chosen.append((f, "prune", None))
+            elif f["kind"] == "moved-heading":
+                chosen.append(
+                    (f, "repoint", self._reshape_memory(f["citation"], f["target"]))
+                )
+        return chosen
+
+    def apply(self, chosen):
+        """Rewrite each file once, touching only the reported occurrences."""
+        boundary = r"(?<![\w/.\-])(?<!\]\()"
+        by_file = {}
+        for item in chosen:
+            by_file.setdefault(item[0]["file"], []).append(item)
+        applied = []
+        for rel, items in sorted(by_file.items()):
+            path = os.path.join(self.repo, rel)
+            with open(path, encoding="utf-8", newline="") as handle:
+                lines = handle.read().split("\n")
+            done = set()
+            for f, action, new in items:
+                key = (f["line"], f["citation"], f.get("heading"))
+                if key in done:
+                    continue
+                done.add(key)
+                index = f["line"] - 1
+                line = lines[index]
+                if "heading" in f:
+                    pattern = re.compile(
+                        boundary + re.escape(f["citation"])
+                        + r'(?=`?\s*§\s*\\?["“]' + re.escape(f["heading"]) + r'\\?["”])'
+                    )
+                else:
+                    pattern = re.compile(
+                        boundary + re.escape(f["citation"]) + r"(?![\w]|\.md)"
+                    )
+                for m in reversed(list(pattern.finditer(line))):
+                    rest = line[m.end():]
+                    if action == "repoint":
+                        line = line[: m.start()] + new + rest
+                    elif not PRUNED_RE.match(rest):
+                        # A backticked citation takes the marker outside the
+                        # closing backtick: `completed/x.md` (pruned).
+                        if rest.startswith("`"):
+                            line = line[: m.start()] + f["citation"] + "` (pruned)" + rest[1:]
+                        else:
+                            line = line[: m.start()] + f["citation"] + " (pruned)" + rest
+                lines[index] = line
+                applied.append((f, action, new))
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write("\n".join(lines))
+        return applied
+
+
+LINKS_HINTS = {
+    "moved": "lives elsewhere now (--fix repoints)",
+    "ambiguous": "slug exists at several paths; pick one",
+    "dangling": "resolves nowhere (--fix marks (pruned) if git shows it existed)",
+    "unquoted": "memory citation must quote the heading",
+    "missing-file": "memory file does not exist",
+    "missing-heading": "heading gone; inline the point or delete the citation",
+    "moved-heading": "heading lives in another memory file (--fix repoints)",
+    "ambiguous-heading": "make the heading unique in its file",
+}
+
+
+def format_finding(f):
+    target = f["detail"] if f["kind"] != "moved-heading" else "{} → {}".format(
+        f["detail"], f["target"])
+    return "{}:{}: {} {} — {} ({})\n".format(
+        f["file"], f["line"], f["kind"], f["citation"], target, LINKS_HINTS[f["kind"]])
+
+
+def run_links(root, fix):
+    try:
+        links = Links(root)
+        findings, files, citations = links.check()
+        if fix and findings:
+            for f, action, new in links.apply(links.repairs(findings)):
+                if action == "repoint":
+                    sys.stdout.write("{}:{}: repointed {} → {}\n".format(
+                        f["file"], f["line"], f["citation"], new))
+                else:
+                    sys.stdout.write("{}:{}: marked {} (pruned)\n".format(
+                        f["file"], f["line"], f["citation"]))
+            links = Links(root)
+            findings, files, citations = links.check()
+    except LinksError as error:
+        sys.stderr.write("links: could not run — {}\n".format(error))
+        return 2
+    # Never a finding and never the exit code: numbered headings are allowed.
+    for rel, count in links.numbered():
+        sys.stderr.write(
+            "links: warning: {} has {} numbered heading(s) — allowed, citations"
+            " match without the number; prefer unnumbered headings and"
+            " § \"Heading\" over §N inside the doc\n".format(rel, count))
+    if findings:
+        for f in findings:
+            sys.stdout.write(format_finding(f))
+        sys.stdout.write("links: {} finding(s) in {} citation(s) across {} file(s)\n".format(
+            len(findings), citations, files))
+        return 1
+    sys.stdout.write("links: {} citation(s) across {} file(s) resolve ✓\n".format(
+        citations, files))
+    return 0
+
+
+# --- Entry point --------------------------------------------------------
+
+
+def main(argv):
+    args = list(argv[1:])
+    root = DEFAULT_ROOT
+    check = False
+    command = None
+    tokens = []
+    full = False
+    fix = False
+
+    while args:
+        arg = args.pop(0)
+        if arg == "--check":
+            check = True
+        elif arg == "--root":
+            if not args:
+                sys.stderr.write("--root needs a value\n")
+                return 2
+            root = args.pop(0)
+        elif arg == "vault":
+            command = "vault"
+        elif arg == "sweep":
+            command = "sweep"
+        elif arg == "links":
+            command = "links"
+        elif arg == "--fix" and command == "links":
+            fix = True
+        elif arg == "--full":
+            full = True
+        elif arg in ("-h", "--help"):
+            sys.stdout.write(__doc__)
+            return 0
+        elif command == "sweep":
+            tokens.append(arg)
+        else:
+            sys.stderr.write("unknown argument: {}\n".format(arg))
+            return 2
+
+    if command == "sweep":
+        if not tokens:
+            sys.stderr.write(
+                "sweep needs at least one token.\n"
+                "  Derive them from what the thing *does* and what it would"
+                " replace, not from the words in the request.\n"
+            )
+            return 2
+        report, vault_error = sweep(root, tokens, full)
+        sys.stdout.write(report)
+        # Non-zero on an unsearched vault: the report is still complete for
+        # every corpus that *was* searched, but a caller must be able to tell
+        # a clean sweep from a partial one without parsing prose.
+        return 1 if vault_error else 0
+
+    if command == "links":
+        if check:
+            sys.stderr.write("links does not combine with --check\n")
+            return 2
+        return run_links(root, fix)
+
+    if command == "vault":
+        vault_root, error = resolve_vault(root)
+        if error:
+            sys.stderr.write(error + "\n")
+            return 1
+        sys.stdout.write(vault_root + "\n")
+        return 0
+
+    sources = load_sources(root)
+    problems = validate(sources)
+    if problems:
+        for problem in problems:
+            sys.stderr.write(
+                "Workflow index: {} -- {}\n".format(problem["file"], problem["reason"])
+            )
+        return 1
+
+    if check:
+        sys.stdout.write("Workflow index: sources valid ✓\n")
+        return 0
+
+    restore_own_exec_bit()
+
+    created = ensure_scaffold(root)
+    for path in created:
+        sys.stdout.write("Workflow index: created {}\n".format(path))
+
+    for path in (
+        write_thoughts_map(root, sources),
+        write_thoughts_deps(root, sources),
+        write_backlog_deps(root, sources),
+    ):
+        sys.stdout.write("Workflow index: wrote {}\n".format(path))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
