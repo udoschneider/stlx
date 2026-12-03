@@ -11,6 +11,7 @@ depends_on: [first_boot_hatari_natfeats]
 | ------- | ---------- |
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
+| Active  | 2026-12-03 |
 
 ## 2026-12-03: Split out of the initiative
 
@@ -30,6 +31,24 @@ Known work, from the domain review:
 - Kernel file and optional initramfs read via GEMDOS from the directory the TTP lives in.
 - Reference: `bootstra.tos` source (linux-m68k atari-bootstrap) for the ST-side mechanics; the
   memory-handoff part does not apply.
+
+## 2026-12-03: Promoted to active
+
+Acceptance criteria and out-of-scope list reaffirmed unchanged by the maintainer at activation.
+Starting point is the first boot item (`completed/20261203_first_boot_hatari_natfeats.md`): the
+kernel is loaded by the Hatari debugger (`loadbin` at 0x1000, `r pc=$1000`, `r sr=$2700`), takes
+its command line from `CONFIG_BOOTPARAM_STRING` and its RAM size from `CONFIG_RAMSIZE`, and
+`config_BSP` writes the Mega STE $FFFF8E21 register under `CONFIG_ATARI_ST_MEGASTE`. No TOS
+toolchain is installed; the TTP is assembled and linked with the uClinux binutils and given a
+hand-written GEMDOS PRG header, the way `tools/mkbflt.py` wraps `/init`.
+
+Plan, in order: (1) handoff ABI documented in `docs/boot-handoff.md`, kernel reads RAM end and
+command line from it with `CONFIG_BOOTPARAM` as fallback so `tools/hatari-boot.sh` keeps
+working, and the $FFFF8E21 write moves from the kernel to the loader; (2) `LINUX.TTP`: argument
+parsing, GEMDOS reads from its own directory, `phystop` check (refuse under 4 MB), `Super()`,
+copy stub at the top of RAM, interrupts and DMA off, jump; (3) boot via `--auto` from a
+`--harddrive` directory; (4) from an ACSI image's FAT partition; (5) the 8 MHz ST run and the
+2 MB refusal; (6) a boot script that fails when the command line does not appear.
 
 ## Acceptance criteria
 
