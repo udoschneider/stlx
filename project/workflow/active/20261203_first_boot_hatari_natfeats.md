@@ -10,6 +10,7 @@ band: mvp
 | ------- | ---------- |
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
+| Active  | 2026-12-03 |
 
 ## 2026-12-03: Split out of the initiative
 
@@ -34,6 +35,17 @@ Known work, from the domain review:
   or a throwaway loader; the real loader is its own item.
 - Measure: kernel image size, and free memory after init, on the Mega STE 4 MB configuration;
   write both into the initiative's open question.
+
+## 2026-12-03: Promoted to active
+
+Acceptance criteria and out-of-scope list reaffirmed unchanged by the maintainer at activation.
+Work starts on the dev server (no graphical console, podman, no m68k toolchain installed yet;
+Hatari 2.6.1 with EmuTOS 1.4 verified headless, see the initiative). Plan, in order:
+toolchain and a Mackerel kernel build to prove the build path; `atari_st` platform configuration
+decoupled from `CONFIG_MMU` with the HSYNC level-2 mask kept, NatFeats console, `CONFIG_RAMBASE`
+/ `RAMSIZE` for 4 MB and a `CONFIG_BOOTPARAM` command line; throwaway load into Hatari for the
+banner; initramfs `/init` plus the footprint measurement into the initiative's open question;
+`tools/hatari-boot.sh` that fails on a missing banner.
 
 ## Acceptance criteria
 

@@ -23,7 +23,7 @@ accesses pass untouched. The author does not know whether it was documented, whe
 "snuck in", or whether anything ever used it.
 
 This item answers that question from the artifacts rather than the memoir. It is research only;
-the Linux-on-ST boot goal (`thoughts/20261203_atari_st_nommu_linux.md`) does not depend on it, and
+the Linux-on-ST boot goal (`backlog/20261203_atari_st_nommu_linux.md`) does not depend on it, and
 Linux has no base-and-bounds framework that could use the logic even if it exists.
 
 ### Where to look
