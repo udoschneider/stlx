@@ -359,7 +359,7 @@ this initiative:
   `thoughts/20261203_st_medium_res_console.md`, because the "8 MHz stock ST boots" criterion is
   mono-only in practice and the STF audience sits on colour monitors. The console driver is shaped
   for it. Low resolution stays out.
-- **BusyBox** is its own item, `thoughts/20261203_busybox_userland.md`; the "BusyBox shell on the
+- **BusyBox** is its own item, `backlog/20261203_busybox_userland.md`; the "BusyBox shell on the
   fbcon" criterion is met by the console item plus that one. The 4 MB open question gets the
   kernel-side numbers from the console item and the shell's resident size from the BusyBox item;
   a decision on the 8 MHz / 4 MB STFM is proposed only when the numbers settle it.
