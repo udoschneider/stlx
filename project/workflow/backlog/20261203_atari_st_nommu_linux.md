@@ -298,3 +298,20 @@ Decisions this promotion fixes that the reviews found unrecorded:
   Mega STE (write-through cache, DMA not snooped, unverified).
 - 2026-12-03, decide in the first boot item: how much of atafb / atakeyb / ataints moves unchanged
   once `CONFIG_ATARI` is decoupled from MMU.
+
+## 2026-12-03: First boot measured (answers the first open question's data part)
+
+From `active/20261203_first_boot_hatari_natfeats.md`: the no-MMU kernel with NatFeats console
+only, no block layer, no VT, no network, is 956 KB on disk (`vmlinux.bin`), 982 KB resident with
+bss, and leaves **2764 KB free after init** of the 4064 KB the kernel sees on the Mega STE 4 MB
+configuration (`MemTotal` 3064 KB; the rest is the kernel and the reserved low RAM). Boot to a
+running `/init` takes 4-7 s of emulated 16 MHz time. fbcon + atafb and block + filesystem + ACSI
+still have to come out of those 2.7 MB; the decision on the 8 MHz / 4 MB STFM stays open until
+the fbcon milestone adds its numbers.
+
+Two platform facts found on the way that later items depend on: the kernel must be compiled with
+the uClinux toolchain (Debian's m68k gcc ignores `-mstrict-align`, see the item), and the tick
+runs at HZ=50 because HZ=100 saturated the CPU (a tick is ~165k cycles before the fast 64-bit
+helpers; `__muldi3` 16 % of all cycles). Resolved: `arch/m68k/atari/` does not move unchanged
+to no-MMU; `ataints.c` depends on the MMU-only `kernel/ints.c`, so the ST platform has its own
+dispatch, with the same irq numbering.
