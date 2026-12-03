@@ -11,6 +11,7 @@ depends_on: [first_boot_hatari_natfeats, ttp_kernel_loader, acsi_host_driver]
 | ------- | ---------- |
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
+| Active  | 2026-12-03 |
 
 ## 2026-12-03: Initial thought, from the initiative's decision 4
 
@@ -386,6 +387,17 @@ ACIAs, atakbd's keycode table, `EV_REP`; the test init reading `/dev/tty0`; keys
 socket; (5) footprint, `size` split, boot-to-init frames with and without `tty0` at 16 and 8 MHz,
 into this item and the initiative; (6) `tools/fbcon-test.sh` (name free) wiring the whole check.
 Commit as you go; export the kernel patches with each kernel change.
+
+## 2026-12-03: Promoted to active
+
+Acceptance criteria and out-of-scope list reaffirmed unchanged by the maintainer at activation
+(two questions, both answered "accurate"). Starting point: the ACSI-root kernel of patch 0005
+(`vmlinux.bin` 1143 KB, 2204 KB free before init, `atarist_defconfig` without `VT`, `INPUT`,
+`SYSFS` or any framebuffer), booted through `LINUX.TTP` by `tools/hatari-ttp-boot.sh`; headless
+Hatari's control socket verified today for key events and the socket-triggered screenshot. Work
+follows the plan in the promotion section: config deltas and the `atafb.o` record first, then the
+early bar and the matcher, the fbdev driver with its own 1-bpp ops, the IKBD input driver and the
+test init, the footprint and timing numbers, and the `tools/` script.
 
 ## Acceptance criteria
 

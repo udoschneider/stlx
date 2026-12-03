@@ -350,7 +350,7 @@ Real-hardware verification of the ACSI root is listed above for the Mega STE acc
 
 ## 2026-12-03: fbcon item promoted; console scope revised
 
-`backlog/20261203_fbcon_st_console.md` carries decision 4 (the fifth code item; the first three
+`active/20261203_fbcon_st_console.md` carries decision 4 (the fifth code item; the first three
 are completed, `tos_installer` waits). Decided in its sparring, recorded here because they touch
 this initiative:
 

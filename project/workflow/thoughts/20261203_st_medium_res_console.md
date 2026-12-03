@@ -16,7 +16,7 @@ summary: |
 
 ## 2026-12-03: Seeded at the fbcon item's promotion
 
-Decided in the sparring of `backlog/20261203_fbcon_st_console.md`: the first console is mono only
+Decided in the sparring of `active/20261203_fbcon_st_console.md`: the first console is mono only
 and the driver is shaped so medium can be added (a mode table, blitter ops per visual, a palette
 hook); medium itself is this item. Reason it exists at all: the initiative's "8 MHz stock ST
 boots" criterion is mono-only in practice, while the STF audience sits on SC1224 colour monitors
