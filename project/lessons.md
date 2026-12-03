@@ -34,6 +34,18 @@ forces all of them in at once and adjacent; `-msep-data` matches how the toolcha
 same toolchain compiles the kernel and the TTP without this because neither links libgcc's
 division helpers from an archive. (From `completed/20261203_acsi_host_driver.md`.)
 
+### tmux `prefix ]` pastes the newest unnamed buffer; hand text over with `load-buffer` without `-b`
+
+`paste-buffer` without `-b` (what `prefix ]` runs, here as `paste-buffer -p`) takes the most
+recent *automatic* buffer and skips named ones, although `list-buffers` lists a fresh named
+buffer first. Reproduced on tmux 3.6: after `load-buffer -b name FILE`, a plain `paste-buffer`
+into a scratch pane delivered the previous unnamed buffer (69 bytes), after `load-buffer FILE` it
+delivered the file (8813 bytes, identical). So to put a prompt where the maintainer's `prefix ]`
+finds it: `tmux load-buffer -w FILE`, no name; `-w` also offers it to the terminal's clipboard
+(OSC 52, `set-clipboard on`, iTerm2 over ssh here). The named-plus-unnamed duplicates in the
+buffer list are earlier sessions that got it right by accident. (From the fbcon console
+session, 2026-12-03.)
+
 ## Kernel
 
 ### A custom initramfs list needs /root, or root= fails with -2 before the disk is even opened

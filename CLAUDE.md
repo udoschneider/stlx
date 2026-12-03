@@ -12,3 +12,9 @@ Two things that are easy to get wrong and expensive to undo:
 - **Never overwrite history in a pipeline file.** Append a new dated `## YYYY-MM-DD: <topic>` section instead. A stage move rewrites the filename's date prefix only on the way into `completed/`.
 
 `_MAP.md` and `_DEPS.md` are generated and gitignored — never hand-edit them. Run `bin/workflow-index` before reading any index, and change a row by editing the item's frontmatter.
+
+## Handing text to the maintainer
+
+A prompt or snippet for the maintainer goes into tmux with `tmux load-buffer -w FILE`, with no
+`-b NAME`: `prefix ]` pastes the newest *unnamed* buffer and skips named ones (see
+`project/lessons.md` § "tmux `prefix ]` pastes the newest unnamed buffer").
