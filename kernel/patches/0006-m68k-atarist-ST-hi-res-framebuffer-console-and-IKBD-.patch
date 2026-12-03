@@ -43,8 +43,8 @@ acceleration, the 8x16 font, and no /dev/fb.
  drivers/input/keyboard/atarist_kbd.c | 252 ++++++++++++++++++++++
  drivers/video/fbdev/Kconfig          |   9 +
  drivers/video/fbdev/Makefile         |   1 +
- drivers/video/fbdev/atarist_fb.c     | 302 +++++++++++++++++++++++++++
- 9 files changed, 653 insertions(+), 3 deletions(-)
+ drivers/video/fbdev/atarist_fb.c     | 307 +++++++++++++++++++++++++++
+ 9 files changed, 658 insertions(+), 3 deletions(-)
  create mode 100644 drivers/input/keyboard/atarist_kbd.c
  create mode 100644 drivers/video/fbdev/atarist_fb.c
 
@@ -504,10 +504,10 @@ index 0b17c8781..97f19db4f 100644
  obj-$(CONFIG_FB_MAC)              += macfb.o
 diff --git a/drivers/video/fbdev/atarist_fb.c b/drivers/video/fbdev/atarist_fb.c
 new file mode 100644
-index 000000000..546384ddf
+index 000000000..f4feed441
 --- /dev/null
 +++ b/drivers/video/fbdev/atarist_fb.c
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,307 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Atari ST hi-res framebuffer for the no-MMU kernel.
@@ -774,8 +774,13 @@ index 000000000..546384ddf
 +		return -ENODEV;
 +	}
 +
++	/*
++	 * The screen is TOS's, at the top of RAM: with a loader it is reserved
++	 * inside the kernel's RAM, without one (Hatari's loadbin, CONFIG_RAMSIZE)
++	 * it lies just above _ramend. Either way it is in the 24-bit address space.
++	 */
 +	base = atarist_fb_screen_base();
-+	if (!base || base + mode->fix->smem_len > _ramend) {
++	if (!base || base + mode->fix->smem_len > 0x1000000) {
 +		pr_err("atarist_fb: screen base 0x%lx is not in RAM\n", base);
 +		return -ENODEV;
 +	}
