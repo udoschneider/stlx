@@ -315,3 +315,15 @@ runs at HZ=50 because HZ=100 saturated the CPU (a tick is ~165k cycles before th
 helpers; `__muldi3` 16 % of all cycles). Resolved: `arch/m68k/atari/` does not move unchanged
 to no-MMU; `ataints.c` depends on the MMU-only `kernel/ints.c`, so the ST platform has its own
 dispatch, with the same irq numbering.
+
+## 2026-12-03: Loader done, handoff decided
+
+`completed/20261203_ttp_kernel_loader.md`: `LINUX.TTP` boots the kernel from a GEMDOS drive and
+from an ACSI image's FAT partition in Hatari, on the Mega STE and the 8 MHz ST configurations,
+and refuses 2 MB. The "Loader details" open question from the initial thought is resolved:
+supervisor mode via `Super(0)`, TOS's low RAM left alone (the kernel starts at 0x1000, above the
+system variables), `phystop` and the command line handed over in a block pointed to by `a0` with
+`d0 = "STLX"`, documented in `docs/boot-handoff.md`; no `bootinfo` chain. One kernel now runs on
+ST, STE and Mega STE: the loader's `cpu=`/`cache=` options set $FFFF8E21, not the kernel. The
+Mega STE cache flush question stays open for the real-hardware run. Next items: the ACSI host
+driver (`backlog/20261203_acsi_host_driver.md`) and the fbcon milestone.

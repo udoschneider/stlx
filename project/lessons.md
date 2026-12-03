@@ -35,3 +35,25 @@ and the lowest HZ the hardware timer gives (50 here, 25 on nugget and Mackerel).
 `profile on` / `profile save` with `nm` symbols, aggregated per function, shows this in one run;
 inclusive call-graph numbers across interrupts are not trustworthy, use per-address totals.
 (From `completed/20261203_first_boot_hatari_natfeats.md`.)
+
+### A TOS program needs no TOS toolchain: gcc -mpcrel plus a 28-byte header
+
+The uClinux `m68k-*-uclinux-uclibc-gcc` with `-m68000 -mpcrel` emits only `R_68K_PC16`
+relocations, so a program linked flat at 0 runs wherever GEMDOS loads it and needs no TOS
+relocation table: `tools/mkprg.py` just prepends the `0x601a` header with text/data/bss sizes and
+an explicit empty relocation table (one zero longword; some TOS versions ignore ABSFLAG). The
+limits are built into the flag: no pointers in initialised data and under 32 KB of pc-relative
+reach, so fail the build on any `R_68K_32` left in the linked ELF. Link with `ld.real` and libgcc,
+not the gcc driver, which goes through elf2flt. (From `completed/20261203_ttp_kernel_loader.md`.)
+
+## Emulation
+
+### Hatari autostarts only through its GEMDOS emulation; on a disk image, write the INF yourself
+
+Hatari's `--auto C:\PROG.TTP` serves TOS a virtual desktop INF file, but only when GEMDOS HD
+emulation (`--harddrive`) is on. Booting an ACSI image alone (`--acsi 0=img`) sits at the desktop.
+Put a real `EMUDESK.INF` (EmuTOS) with `#Z 01 C:\PROG.TTP@` into the image's root instead, which
+is what a real machine would do anyway. Program arguments still arrive through the
+`hatari-prg-args` breakpoint chain (`b GemdosOpcode = 0x4B && OsCallParam = 0x0`, then `b pc =
+text`, write `basepage+0x80`), which works on ACSI as well; TOS caps them at 126 bytes. (From
+`completed/20261203_ttp_kernel_loader.md`.)

@@ -12,6 +12,7 @@ depends_on: [first_boot_hatari_natfeats]
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
 | Active  | 2026-12-03 |
+| Completed | 2026-12-03 |
 
 ## 2026-12-03: Split out of the initiative
 
@@ -118,6 +119,40 @@ with the cache on under TOS's data in a way a flush could matter, but nothing wa
 
 Commits: `5ddd748` kernel handoff + ABI document, `f3384d6` loader, `1c6bfa1` boot script and
 README.
+
+## 2026-12-03: Close-out
+
+Acceptance criteria walked with a fresh run of every check on commit `80a676d`
+(`tools/hatari-ttp-boot.sh` with the options named; all exit 0):
+
+1. `LINUX.TTP kernel=<file> [initrd=<file>] -- <cmdline>` from the EmuTOS desktop via `--auto`
+   boots the first-boot kernel to the banner and `/init`, with the given line in
+   `Kernel command line:`: **verified**, default run and `-i build/kbuild-st/usr/initramfs_data.cpio`.
+2. The same from a GEMDOS drive and from an ACSI image's FAT partition: **verified**, default
+   run (`--harddrive`) and `-A` (image from `atari-hd-image`, autostart through `EMUDESK.INF`).
+3. RAM size matches `phystop`, 4 MB on the Mega STE and on the 8 MHz ST, 2 MB refused with a
+   message: **verified**, `RAM end 0x400000 (4096 KB)` on both (`-m st -c 8` for the ST),
+   `-r 2 -x "needs 4096 KB of RAM, this machine has 2048 KB"` for the refusal.
+4. The handoff ABI documented in one page: **verified**, `docs/boot-handoff.md`.
+
+Out of scope, confirmed not drifted into: no boot without TOS, no partition boot sector, nothing
+added to what the kernel does after the jump (the screen marker went to a thought). The no-loader
+path `tools/hatari-boot.sh` still exits 0.
+
+**Intervention level: none.** The maintainer answered the two activation questions and approved
+the close-out; the three detours (the gcc driver linking through elf2flt, Hatari's `--auto`
+needing GEMDOS emulation, the unfreed initrd page) were found and fixed from the build and boot
+logs. Recorded in `project/instrumentation/closeouts.csv`.
+
+**Spawn-outs:**
+
+- `project/lessons.md` § "A TOS program needs no TOS toolchain" and § "Hatari autostarts only
+  through its GEMDOS emulation" (cross-cutting; the item-specific detail stays here).
+- `thoughts/20261203_screen_marker_on_real_hardware.md` and
+  `thoughts/20261203_loader_cmdline_beyond_basepage.md`, written with the results section above.
+- The initiative (`backlog/20261203_atari_st_nommu_linux.md`) gets a dated section marking its
+  loader open question resolved and pointing at `docs/boot-handoff.md`, which is the operational
+  reference; no `project/reference/` doc.
 
 ## Acceptance criteria
 
