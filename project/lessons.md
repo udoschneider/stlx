@@ -83,7 +83,7 @@ leaves the line low and never sees another edge: the keyboard is dead until rese
 overrun the 6850 (and Hatari's model of it) no longer shows `RDRF` in the status while IRQ
 stays asserted, so the loop condition must be the IRQ bit of both ACIAs, reading the data
 register whenever it is set. atakeyb.c's `repeat:` label is the same lesson in the MMU kernel.
-(From `active/20261203_fbcon_st_console.md`.)
+(From `completed/20261203_fbcon_st_console.md`.)
 
 ### Keep an MFP handler to microseconds: the ACIA buffers one byte and a wakeup costs 60k cycles
 
@@ -95,7 +95,7 @@ an idle kworker, and a wakeup is some 60k cycles on this kernel (bisected with T
 81 µs each). Move bytes into a FIFO in the handler and feed the input layer from a tasklet; the
 same split applies to any device whose bytes come faster than the kernel's scheduler can act.
 The tick itself is 4-6 ms at 16 MHz with interrupts off, so two bytes 1.3 ms apart can still
-lose one; make that a lost key, never a stuck one. (From `active/20261203_fbcon_st_console.md`.)
+lose one; make that a lost key, never a stuck one. (From `completed/20261203_fbcon_st_console.md`.)
 
 ### Measure a subsystem's size with a driver configured in; dead code elimination drops the rest
 
@@ -103,7 +103,7 @@ With `LD_DEAD_CODE_DATA_ELIMINATION`, enabling fbcon, the fb core and a font wit
 driver grew the kernel by 1 KB: nothing called `register_framebuffer`, so the linker removed all
 of it. The real delta was 51 KB once the driver was in. A config-delta measurement needs the
 code path that reaches the subsystem, or it measures the linker. (From
-`active/20261203_fbcon_st_console.md`.)
+`completed/20261203_fbcon_st_console.md`.)
 
 ## Emulation
 
@@ -129,4 +129,4 @@ buffer without processing it; a `profile save` from the socket or from a `profil
 header and `[...]` only (Hatari 2.6.1). What works: `profile on` from a breakpoint script, then
 `profile cycles N` or `profile addresses` from a later breakpoint script (`b pc = $<System.map
 address> :once :file ...`), aggregated per symbol from the log. (From
-`active/20261203_fbcon_st_console.md`.)
+`completed/20261203_fbcon_st_console.md`.)

@@ -16,7 +16,7 @@ summary: |
 
 ## 2026-12-03: Seeded at the fbcon item's promotion
 
-Split from `active/20261203_fbcon_st_console.md` in sparring: the console milestone is provable
+Split from `completed/20261203_fbcon_st_console.md` in sparring: the console milestone is provable
 with a small init (text on a screenshot, injected keys echoed), and BusyBox is a build question
 with its own failure domain (uClibc-ng, `tools/userbuild.sh` flags and the libgcc `-u` list,
 elf2flt on a 500 KB+ binary, applet selection, per-process RAM of a flat binary). The initiative's

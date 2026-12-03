@@ -12,6 +12,7 @@ depends_on: [first_boot_hatari_natfeats, ttp_kernel_loader, acsi_host_driver]
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
 | Active  | 2026-12-03 |
+| Completed | 2026-12-03 |
 
 ## 2026-12-03: Initial thought, from the initiative's decision 4
 
@@ -398,6 +399,54 @@ Hatari's control socket verified today for key events and the socket-triggered s
 follows the plan in the promotion section: config deltas and the `atafb.o` record first, then the
 early bar and the matcher, the fbdev driver with its own 1-bpp ops, the IKBD input driver and the
 test init, the footprint and timing numbers, and the `tools/` script.
+
+## 2026-12-03: Close-out
+
+Acceptance criteria walked with a fresh run of `tools/fbcon-test.sh -d build/fbcon-closeout` on
+repo commit `f7eb083` (kernel patch 0006, `build/linux` commit `5432afb97`); all four runs passed.
+
+1. Screenshot with coninit's prompt and the typed string on the 16 MHz Mega STE, glyph-matched;
+   the same check fails without `console=tty0`: **verified**, run 1 finds `atarist_kbd: IKBD
+   keyboard`, `stlx coninit: console test, type a line` and `hello stlx`; run 4 (no `console=tty0`)
+   lacks the kernel line.
+2. Keys arrive at init from `/dev/tty0` and are echoed to the NatFeats log, a mouse button
+   produces no character, also on the stock ST: **verified**, `read "hello stlx"` on both (and on
+   the Mega STE at 8 MHz), the right button pressed before typing changed nothing; three repeats
+   at 16 MHz clean.
+3. The early marker bar on a kernel booted without `console=tty0`: **verified**, screenshot at
+   `trap_init`, top 16 scan lines 80 % dark, the rest 3 %.
+4. Footprint, `size` split, boot-to-init with and without `console=tty0` at 16 and 8 MHz, the
+   driver decisions with sizes and the `atafb.o` caveat, the 4 MB decision: **verified**, in the
+   "Decisions" and "Results" sections and the initiative's two dated sections; the decision was
+   proposed on the kernel-side numbers (RAM is not the limit, the tick is) and accepted by the
+   maintainer with nugget's HZ=25 and no-clocksource levers recorded.
+5. One script with distinct exit codes: **verified**, `tools/fbcon-test.sh`, exit codes 1-7 in
+   its header, exit 0 on the fresh run.
+
+Out of scope, confirmed not drifted into: medium resolution (the mode table has one entry),
+BusyBox or any shell (coninit only), German keymap, mouse and joystick (switched off), scroll
+performance (1 s measured, under the 5 s threshold, nothing done), the real Mega STE run,
+`/dev/fb0` and sysfs, the MFP serial console. The older checks (`tools/hatari-boot.sh`,
+`tools/hatari-ttp-boot.sh` default and `-A`, `tools/acsi-root-test.sh -o "cpu=16 cache=on"`)
+exit 0 on the console kernel.
+
+**Intervention level: none.** The maintainer answered the two activation questions, confirmed the
+close-out and the 4 MB proposal, and asked the question that found nugget's levers; the detours
+(the silenced keyboard, the 8 ms handler, the tick, Hatari's event pacing and screenshot
+directories, the loadbin screen check) were found and fixed from the register ring, Hatari's
+traces and the logs. Recorded in `project/instrumentation/closeouts.csv`.
+
+**Spawn-outs** (written with the results, before this move):
+
+- `project/lessons.md` § "An edge-triggered MFP over a level line", § "Keep an MFP handler to
+  microseconds", § "Measure a subsystem's size with a driver configured in" and § "Hatari's control
+  socket".
+- `thoughts/20261203_tick_and_wakeup_cost.md` (the tick at 4-6 ms, the 60k-cycle wakeup, nugget's
+  HZ=25 and jiffies timekeeping as the levers); `thoughts/20261203_hz25_alternate_timer_c_ticks.md`
+  has its evidence now.
+- The initiative (`backlog/20261203_atari_st_nommu_linux.md`): the console's footprint and the
+  accepted 8 MHz / 4 MB decision. Operational knowledge is in `README.md` ("The console on the
+  machine"), `docs/boot-handoff.md` and the script headers; no `project/reference/` doc.
 
 ## Acceptance criteria
 

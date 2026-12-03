@@ -350,7 +350,7 @@ Real-hardware verification of the ACSI root is listed above for the Mega STE acc
 
 ## 2026-12-03: fbcon item promoted; console scope revised
 
-`active/20261203_fbcon_st_console.md` carries decision 4 (the fifth code item; the first three
+`completed/20261203_fbcon_st_console.md` carries decision 4 (the fifth code item; the first three
 are completed, `tos_installer` waits). Decided in its sparring, recorded here because they touch
 this initiative:
 
@@ -369,7 +369,7 @@ this initiative:
 
 ## 2026-12-03: Console works, its footprint measured, the 8 MHz / 4 MB question proposed
 
-`active/20261203_fbcon_st_console.md`: the kernel log is on the ST hi-res screen, keys typed on
+`completed/20261203_fbcon_st_console.md`: the kernel log is on the ST hi-res screen, keys typed on
 the IKBD arrive at a tty, verified in Hatari on the Mega STE at 16 MHz, at EmuTOS's 8 MHz and on
 the stock ST (`tools/fbcon-test.sh`). Third and last kernel-side data point for the first open
 question: the console costs **159 KB of image** (`vmlinux.bin` 1302 KB) and **28 KB of slab**
@@ -395,3 +395,13 @@ the shell's resident size):
 The console item also records what the IKBD taught about this kernel: every MFP source arrives at
 CPU level 6, the tick holds that level for up to 6 ms, and the ACIA buffers one byte for 1.3 ms;
 the keyboard copes, a future floppy or serial driver on the MFP will meet the same wall.
+
+## 2026-12-03: 8 MHz / 4 MB decision accepted, with nugget's correction
+
+Accepted as proposed above: RAM is not the limit, the tick is; the STFM is a "boots a shell" target
+and the usability floor is the 16 MHz Mega STE until the tick is cheaper. The maintainer's question
+"why does it work on a Mac Plus" found the two levers in nugget's patch: HZ=25 (their comment puts
+a tick at ~40k cycles) and no clocksource (jiffies timekeeping), where we tick at 50 Hz with a
+12288 Hz Timer C clocksource. Both are in `thoughts/20261203_tick_and_wakeup_cost.md`, with
+`thoughts/20261203_hz25_alternate_timer_c_ticks.md` now ungated by this evidence. The console
+item `completed/20261203_fbcon_st_console.md` is done.
