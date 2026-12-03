@@ -432,3 +432,149 @@ test init, the footprint and timing numbers, and the `tools/` script.
 - The real Mega STE run: the initiative's acceptance run
   (`backlog/20261203_atari_st_nommu_linux.md`, open questions).
 - `/dev/fb0` (`FB_DEVICE`), sysfs, the MFP serial console.
+
+## 2026-12-03: Decisions: minimal fbdev with its own blitters, FIFO-and-tasklet keyboard
+
+Measured before and while writing the drivers (`tools/kbuild.sh` into scratch output directories,
+43 s a build; baseline `vmlinux.bin` 1,169,796 bytes, the ACSI kernel):
+
+| Configuration | `vmlinux.bin` | Delta |
+| --- | --- | --- |
+| + `VT`, `VT_CONSOLE`, `INPUT`, `INPUT_KEYBOARD`, no `CONSOLE_TRANSLATIONS`, no fb | 1,282,012 | +110 KB (VT, input core, `defkeymap`, tty growth) |
+| the same + `FB`, `FRAMEBUFFER_CONSOLE` (legacy acceleration), `FONT_8x16`, no `FB_DEVICE`, **no driver** | 1,283,012 | +1 KB: meaningless, see below |
+| the same + `atarist_fb` + `atarist_kbd` (the item's kernel) | 1,332,972 | **+159 KB** over the baseline; the framebuffer side is 51 KB of it |
+
+The second row is a measurement trap worth recording: with `LD_DEAD_CODE_DATA_ELIMINATION` on,
+nothing calls `register_framebuffer` when no driver is configured, so the linker drops fbcon,
+the fb core and the font. A subsystem's cost can only be measured with a driver in.
+
+**Framebuffer: the minimal driver**, `drivers/video/fbdev/atarist_fb.c`, 300 lines. For the record
+of the road not taken: `atafb.o` built from the vanilla base tree under the MMU `atari_defconfig`
+is 15,738 bytes of text and 4,320 of data, plus `atafb_iplan2p2/4/8.o` 1,636 / 1,906 / 2,584 and
+`atafb_mfb.o` 940, against 2,075 text + 1,280 bss (the static pixmap) for `atarist_fb.o`; it owns
+3474 + 877 + 89 lines plus a shim for `atarihw.h`, `atari_stram` and `ATARIHW_PRESENT`. **Caveat,
+larger than planned:** the uClinux gcc cannot compile the MMU kernel at all (`arch/m68k/include/
+asm/pgtable.h` selects the no-MMU headers on the compiler's `__uClinux__` define), so the atafb
+number comes from the container's Debian `m68k-linux-gnu-gcc` at `-Os`, a different compiler.
+Lines decided it before the number did.
+
+The driver is shaped as the spar asked: a mode table keyed by the Shifter resolution register
+with one entry (hi-res: `fb_var`, `fb_fix`, `fb_ops`), a visual and blitter set per entry, the
+palette left to the entry (palette 0 stays TOS's: in Hatari 0xfff on the STE, 0x77f on the ST,
+black text on white either way), the screen base read from the Shifter registers (the low byte
+only on an STE or Mega STE, per the `_MCH` cookie). It registers only in hi-res; on a colour
+monitor the log stays on NatFeats. Three own blitters because fbcon since 5.17 redraws every
+cell on a scroll unless the driver sets `FBINFO_HWACCEL_COPYAREA` (with legacy acceleration
+compiled in) and the generic 1-bpp imageblit works four pixels at a time: fill and copy follow
+`atafb_mfb.c`, a glyph is 16 byte stores, a scroll one `memmove` of 30 KB. A 1280-byte static
+pixmap replaces fbcon's 8 KB `kmalloc`. Verified in `fbcon.c`: with `FBINFO_READS_FAST` set the
+scroll mode is `SCROLL_MOVE`.
+
+**Keyboard: an input driver of 240 lines**, `drivers/input/keyboard/atarist_kbd.c`, with
+atakbd's keycode table (GPLv2, US positions) and nothing of `atakeyb.c`: mouse and joystick are
+switched off at init (IKBD 0x12 and 0x1a; Hatari's `ikbd_cmds` trace shows both arriving), packet
+headers 0xf6-0xff are still skipped with their payload, the MIDI ACIA is drained, and the handler
+loops until neither ACIA's IRQ bit is set, reading the data register whenever IRQ is set (after an
+overrun `RDRF` is already gone from the status while the line stays low). The input core is a
+sunk cost of `VT` (which selects `INPUT`): 22 KB of text for `input.o` and its helpers.
+
+**What the keyboard taught, measured with a ring buffer of register reads and Hatari's ACIA
+trace, in the order found:**
+
+1. *A byte left unread with the line low silences the keyboard for good.* First version: the
+   loop exited on `!RDRF`; after an overrun Hatari's ACIA shows `OVRN` without `RDRF` and keeps
+   IRQ asserted; the MFP sees edges, so no interrupt ever came again. Fixed by draining on IRQ.
+2. *Delivering one key to the VT costs 7-8 ms at 16 MHz, inside the interrupt handler.* The
+   byte itself is read within 0.2 ms; `input_sync` then runs `kbd_keycode` to `put_queue`, whose
+   `tty_flip_buffer_push` and `schedule_console_callback` each wake an idle kworker, and a wakeup
+   costs this kernel about 60k cycles (the scheduler's 64-bit arithmetic on a 68000; bisected
+   with timestamps in `keyboard.c`, 1 count of MFP Timer C = 81 µs). With the CPU at level 6 for
+   those 8 ms, the release code (1.3 ms behind the make) sat in the ACIA's one-byte buffer and the
+   next byte overran it. Fixed by the FIFO-and-tasklet split: the handler is now microseconds.
+3. *Any interrupts-off stretch longer than 1.3 ms loses a byte if two arrive back to back*, and
+   the kernel has them: the tick is 4.3-6.2 ms at 16 MHz (measured in Timer C counts, 73-77 at
+   the peak), a context switch 1-3 ms (the interrupted PC at an overrun was `finish_task_switch`),
+   a printk flush to the screen longer. A variant that ran the tick at CPU level 5 with every MFP
+   channel but the ACIA masked worked mechanically (level 5 counts as "interrupts disabled" to
+   `arch_irqs_disabled_flags()`, which `irq_work_tick`'s `BUG_ON` checks) but is a hack around
+   the wrong thing and was removed. The honest statement: a 7812-baud device with a one-byte
+   buffer cannot be served loss-free by this kernel when bytes come 1.3 ms apart. Keys from a hand
+   are tens of milliseconds apart; a lost byte can only come from a close rollover or an IKBD
+   packet (all switched off), and it now releases every key so none stays down and repeating.
+4. *Hatari's `keypress` is the 1.3 ms case.* It presses and releases in one go, which no hand
+   does. The test driver presses, holds and releases (`keydown`, 50 ms, `keyup`), with
+   fast-forward switched off over the socket while typing: Hatari polls the socket on a host
+   timer, so at fast-forward any hold stretches to hundreds of machine milliseconds and the kernel
+   repeats the key (which also proved `EV_REP` works).
+
+**Cost of the tick, recorded for the initiative:** 4.3-6.2 ms per 20 ms tick at 16 MHz is a fifth
+to a third of the CPU; at 8 MHz it is 9-12 ms, half the machine. The first boot item measured
+165k cycles before its 64-bit helper fixes and never re-profiled; this is the number after them,
+about 70-100k cycles. Hatari's profiler works for this: `profile on` and `profile cycles N` /
+`profile addresses` from breakpoint scripts (`profile save` writes no data lines in Hatari 2.6.1,
+and a `hatari-debug` command over the control socket resets the buffer without processing it).
+
+## 2026-12-03: Results
+
+Verified with `tools/fbcon-test.sh` on kernel patch 0006 (`build/linux` commit `5432afb97`) and
+repo commit `8da5700`; the older checks (`tools/hatari-boot.sh`, `tools/hatari-ttp-boot.sh` from
+the GEMDOS drive and with `-A`, `tools/acsi-root-test.sh -o "cpu=16 cache=on"`) still exit 0.
+
+| Run | Result |
+| --- | --- |
+| Mega STE, `cpu=16 cache=on`, `console=tty0 console=nfcon`, keys over the control socket | `stlx coninit: read "hello stlx"`; screenshot decodes 25 rows, with `atarist_kbd: IKBD keyboard`, `stlx coninit: console test, type a line` and `hello stlx` on it; the mouse button produced nothing |
+| stock ST, 8 MHz (`-m st -c 8`) | the same, same screen content |
+| Mega STE at EmuTOS's 8 MHz | the same |
+| without `console=tty0`, screenshot at `trap_init` | top 16 scan lines 80 % dark, the rest 3 %: the early marker bar |
+| without `console=tty0`, interactive | `hello stlx` read; the screenshot shows coninit's text but **not** the kernel line: the check discriminates |
+| three repeats at 16 MHz | three times `read "hello stlx"`, no byte lost |
+
+**Time to init** (`/proc/uptime` read by coninit, machine time): Mega STE 16 MHz 7.79 s with
+`console=tty0`, 6.91 s without (**+0.88 s** for drawing the boot log, well under the 5 s that
+would have made scroll performance a follow-up); Mega STE 8 MHz 12.79 / 11.76 s; ST 8 MHz
+12.68 / 11.48 s. The first boot item's "4-7 s" was an 8 MHz number for a smaller kernel.
+
+**Footprint on the Mega STE 4 MB configuration** at `cpu=16 cache=on` (ACSI item's numbers in
+brackets, from `completed/20261203_acsi_host_driver.md`):
+
+| Measure | Value |
+| --- | --- |
+| `vmlinux.bin` (text + data) | 1,332,972 bytes, 1302 KB (1,169,796, 1143 KB): **+159 KB** |
+| `size vmlinux` | text 1,112,468, data 217,836, bss 41,701 (974,922 / 187,950 / 30,253) |
+| of which VT (`drivers/tty/vt/*.o`) | text 46,203, data 9,602 (`defkeymap` 8,873), bss 2,608 |
+| fbcon + fb core (`drivers/video/fbdev/core/*.o`) | text 36,617, bss 7,380 (`fbcon.o` 19,449 text) |
+| font 8x16 + `fonts.o` | text 5,599 |
+| input core | text 22,216, data 760 |
+| `atarist_fb.o` / `atarist_kbd.o` | text 2,075 + bss 1,280 / text 851 |
+| resident after load, with bss | 1344 KB (1173 KB); init sections 72 KB (68 KB) |
+| RAM seen by the kernel (`MemTotal`) | 2636 KB (2876 KB) |
+| free before `/init` (`late_initcall_sync`) | 2012 KB from the GEMDOS drive, 1992 KB with the ACSI root (2204 KB) |
+| `Slab` in init / in rootinit with the root mounted | 604 KB / 624 KB (576 KB): **+28 KB** |
+| `MemFree` / `MemAvailable` in init, no root | 2024 KB / 1724 KB |
+| `MemFree` / `MemAvailable` in rootinit, root mounted | 1740 KB / **1440 KB** (1952 / 1640 KB) |
+| 1 MB sequential read from the root partition | 379 KB/s (396 KB/s) |
+
+So the console costs about 160 KB of image and 30 KB of slab, 200 KB of `MemAvailable` all
+told; 1.4 MB stay available with the root mounted and a libc program running, before any shell.
+
+**Found on the way, beyond the keyboard's four lessons above:**
+
+1. *Hatari's control socket works headless* for key events (`hatari-event keydown|keyup|keypress
+   <ascii|scancode>`, `rightdown`/`rightup`/`doubleclick`), options (`hatari-option --fast-forward
+   off`), shortcuts (`hatari-shortcut screenshot`, the PNG lands in `--screenshot-dir`) and
+   debugger commands (`hatari-debug ...`, which enter the debugger). Each run needs its own
+   screenshot directory, or parallel runs take each other's `grab*.png`.
+2. *fbcon's screen is the last 25 rows, not the boot log.* `CON_PRINTBUFFER` replays into the
+   VC at `con_init`, long before the framebuffer exists; the banner has scrolled off. The glyph
+   check matches a late kernel line and the init's text.
+3. *fbcon takes over whatever `console=` says*, because the VT exists; without `console=tty0`
+   only the kernel's lines are missing from the screen, user space's are there. The bar is
+   therefore photographed at `trap_init` with a pc breakpoint from `System.map`; a memory-value
+   condition (`($3f8000).l = ...`) makes Hatari crawl and is parsed only after RAM is configured.
+4. *The glyph matcher needs the printable code first*: the space glyph is also the NUL glyph.
+5. *The screen lies outside the kernel's RAM on the loadbin path.* Without a handoff
+   `CONFIG_RAMSIZE` ends below the TOS screen, and the driver's first "is the screen in RAM"
+   check (against `_ramend`) refused it; `tools/hatari-boot.sh` still exited 0 because it checks
+   the banner, not the console. The check is against the 24-bit address space now.
+
+Commits: `df15924` kernel (patch 0006), `3b849c9` test tooling and coninit, `8da5700` the loadbin fix.

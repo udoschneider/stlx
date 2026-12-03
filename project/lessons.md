@@ -75,6 +75,36 @@ limits are built into the flag: no pointers in initialised data and under 32 KB 
 reach, so fail the build on any `R_68K_32` left in the linked ELF. Link with `ld.real` and libgcc,
 not the gcc driver, which goes through elf2flt. (From `completed/20261203_ttp_kernel_loader.md`.)
 
+### An edge-triggered MFP over a level line: drain until the line is high, on the IRQ bit, not RDRF
+
+The IKBD and MIDI ACIAs pull MFP GPIP 4 low for as long as either has data, and the MFP
+interrupts on the edge. A handler that stops reading while a byte is still in the data register
+leaves the line low and never sees another edge: the keyboard is dead until reset. After an
+overrun the 6850 (and Hatari's model of it) no longer shows `RDRF` in the status while IRQ
+stays asserted, so the loop condition must be the IRQ bit of both ACIAs, reading the data
+register whenever it is set. atakeyb.c's `repeat:` label is the same lesson in the MMU kernel.
+(From `active/20261203_fbcon_st_console.md`.)
+
+### Keep an MFP handler to microseconds: the ACIA buffers one byte and a wakeup costs 60k cycles
+
+Every MFP source arrives at CPU level 6, so one handler blocks all the others for its
+duration, and the IKBD sends the next byte 1.3 ms after the last into a one-byte buffer.
+Delivering a key to the VT from the interrupt handler took 7-8 ms at 16 MHz: `input_sync` runs
+the VT's `kbd_keycode`, whose `tty_flip_buffer_push` and `schedule_console_callback` each wake
+an idle kworker, and a wakeup is some 60k cycles on this kernel (bisected with Timer C counts,
+81 µs each). Move bytes into a FIFO in the handler and feed the input layer from a tasklet; the
+same split applies to any device whose bytes come faster than the kernel's scheduler can act.
+The tick itself is 4-6 ms at 16 MHz with interrupts off, so two bytes 1.3 ms apart can still
+lose one; make that a lost key, never a stuck one. (From `active/20261203_fbcon_st_console.md`.)
+
+### Measure a subsystem's size with a driver configured in; dead code elimination drops the rest
+
+With `LD_DEAD_CODE_DATA_ELIMINATION`, enabling fbcon, the fb core and a font without any fbdev
+driver grew the kernel by 1 KB: nothing called `register_framebuffer`, so the linker removed all
+of it. The real delta was 51 KB once the driver was in. A config-delta measurement needs the
+code path that reaches the subsystem, or it measures the linker. (From
+`active/20261203_fbcon_st_console.md`.)
+
 ## Emulation
 
 ### Hatari autostarts only through its GEMDOS emulation; on a disk image, write the INF yourself
@@ -86,3 +116,17 @@ is what a real machine would do anyway. Program arguments still arrive through t
 `hatari-prg-args` breakpoint chain (`b GemdosOpcode = 0x4B && OsCallParam = 0x0`, then `b pc =
 text`, write `basepage+0x80`), which works on ACSI as well; TOS caps them at 126 bytes. (From
 `completed/20261203_ttp_kernel_loader.md`.)
+
+### Hatari's control socket: fast-forward off while typing, one screenshot directory per run, profile from breakpoints
+
+`hatari-event keydown/keyup/keypress`, `hatari-option`, `hatari-shortcut screenshot` and
+`hatari-debug` all work headless over `--control-socket`, but Hatari polls the socket on a host
+timer, so at fast-forward the machine time between two events is hundreds of milliseconds
+whatever the host sleeps: a held key repeats. Send `hatari-option --fast-forward off` before
+typing and `on` after. `--screenshot-dir` must be private to the run, or parallel runs move
+each other's `grab*.png`. `hatari-debug <cmd>` enters the debugger and resets the profiler's
+buffer without processing it; a `profile save` from the socket or from a `profile off` writes a
+header and `[...]` only (Hatari 2.6.1). What works: `profile on` from a breakpoint script, then
+`profile cycles N` or `profile addresses` from a later breakpoint script (`b pc = $<System.map
+address> :once :file ...`), aggregated per symbol from the log. (From
+`active/20261203_fbcon_st_console.md`.)

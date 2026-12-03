@@ -49,8 +49,11 @@ What the kernel does with it (`config_BSP`, before any memory is allocated):
 - `_ramend = ram_end`, set in `head.S` before anything else runs. The kernel
   owns all RAM from `CONFIG_RAMBASE` to `ram_end`.
 - `screen`: the 32 KB at `screen` are reserved (`memblock_reserve`) so the
-  display keeps showing whatever TOS left there until a framebuffer driver
-  takes over. On TOS the screen is the top 32 KB below `phystop`.
+  display keeps showing whatever TOS left there until the framebuffer
+  console takes over, and the kernel inverts the top 16 scan lines at once
+  as a sign of life for a machine without NatFeats. On TOS the screen is
+  the top 32 KB below `phystop`. The framebuffer driver itself takes the
+  base from the Shifter registers, which hold the same address.
 - `cmdline`: copied into the kernel's `command_line` (truncated at
   `COMMAND_LINE_SIZE`, 256 bytes), and it **replaces** `CONFIG_BOOTPARAM_STRING`,
   which is the fallback when no handoff is present, and also when the handoff's

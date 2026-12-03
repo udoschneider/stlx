@@ -36,6 +36,9 @@ tools/mkacsi-image.sh      # ACSI image: Atari partition table, FAT boot
                            # partition, ext2 root partition
 tools/acsi-root-test.sh    # boot twice from such an image with root on the
                            # ext2 partition; checks a file survives the reboot
+tools/fbcon-test.sh        # the console: boot with console=tty0, type on the
+                           # ST keyboard through Hatari's control socket,
+                           # check the screenshot and the echoed line
 ```
 
 Both boot scripts take `-s shot.png` for a screenshot of the ST screen;
@@ -50,14 +53,43 @@ uClinux toolchain, built once as described in `docker/README.md`.
 Copy `LINUX.TTP` and `vmlinux.bin` (as `VMLINUX.BIN`) onto any medium TOS can
 read and start the loader with, for example,
 
-    kernel=VMLINUX.BIN -- console=nfcon debug=nfcon
+    kernel=VMLINUX.BIN -- console=tty0 console=nfcon debug=nfcon
 
 in the desktop's parameter dialog. Options before `--`: `initrd=<cpio>`,
 `addr=<hex>` (kernel link address, 0x1000), `cpu=8|16` and `cache=on|off`
 (Mega STE only). The loader needs 4 MB and says so otherwise. What it hands
-the kernel is in `docs/boot-handoff.md`. On a real machine the kernel is
-silent until it has a console driver for the hardware; in Hatari its output
-arrives on the host through NatFeats.
+the kernel is in `docs/boot-handoff.md`. On a real machine the kernel's
+output appears on the screen once the framebuffer console is up (see
+below); in Hatari it also arrives on the host through NatFeats.
+
+## The console on the machine
+
+With `console=tty0` on the kernel command line the kernel log is drawn on
+the ST's hi-res screen (640x400, the 32 KB TOS used, 80x25 with the 8x16
+font) and the IKBD keyboard is a Linux keyboard with the US layout (other
+layouts through `loadkeys`, later). Give both consoles, the last one is
+`/dev/console`:
+
+    kernel=VMLINUX.BIN -- console=tty0 console=nfcon root=/dev/acsi0p2 rw rdinit=/none init=/init
+
+On a colour monitor (ST low or medium resolution) no framebuffer is
+registered and the log stays on NatFeats. Before fbcon takes over, the
+kernel inverts the top text row of the TOS screen the moment it has read the
+loader's handoff: a bar and a frozen screen means the jump worked and the
+kernel died before the console came up; no bar means the jump failed.
+
+The mouse and the joysticks are switched off in the IKBD. A key held down
+repeats (the input layer's soft repeat). Keys are received one byte at a
+time through an ACIA with a one-byte buffer; the kernel keeps interrupts
+off for up to 6 ms in its timer tick, so two IKBD bytes 1.3 ms apart can
+lose one, which happens only on a very close key rollover and then releases
+every key instead of leaving one repeating.
+
+`tools/fbcon-test.sh` is the check: `tools/fbcon-drive.py` types through
+Hatari's control socket (fast-forward off while typing), `tools/screen-text.py`
+reads the screenshot by matching the kernel's own font glyphs, and
+`userland/coninit.c` is the init that reads `/dev/tty0` and reports on the
+NatFeats log.
 
 ## Root on an ACSI disk
 
@@ -82,9 +114,9 @@ thing twice and checks the file it writes is still there.
 | Path | What |
 |---|---|
 | `BASE` | the kernel commit we build on |
-| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig`, `drivers/block/atari_acsi.c` |
+| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig`, `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
-| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`) |
+| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`) |
 | `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |
 | `docs/` | `boot-handoff.md`: what the loader hands the kernel |
 | `tools/` | fetch, build and boot scripts |

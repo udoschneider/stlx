@@ -366,3 +366,32 @@ this initiative:
 - **Keymap**: the kernel's US default; the German layout is `loadkeys` from user space (BusyBox).
 - `thoughts/20261203_screen_marker_on_real_hardware.md` (pruned) was folded into the console item (the
   early bar in `config_BSP`) and deleted.
+
+## 2026-12-03: Console works, its footprint measured, the 8 MHz / 4 MB question proposed
+
+`active/20261203_fbcon_st_console.md`: the kernel log is on the ST hi-res screen, keys typed on
+the IKBD arrive at a tty, verified in Hatari on the Mega STE at 16 MHz, at EmuTOS's 8 MHz and on
+the stock ST (`tools/fbcon-test.sh`). Third and last kernel-side data point for the first open
+question: the console costs **159 KB of image** (`vmlinux.bin` 1302 KB) and **28 KB of slab**
+(604 KB in init); free before init 2012 KB (was 2204); with the ext2 root mounted and a libc
+program running, `MemFree` 1740 KB and **`MemAvailable` 1440 KB** (was 1640). Time to init with
+the console: 7.8 s at 16 MHz, 12.8 s at 8 MHz, of which the console's drawing is about 1 s.
+
+**Proposal for the 8 MHz / 4 MB STFM** (kernel-side numbers only, as agreed; the BusyBox item adds
+the shell's resident size):
+
+- *RAM is not the limit.* 1.4 MB available with ACSI root, ext2, fbcon and the keyboard all
+  resident. nugget's BusyBox is one bFLT of a few hundred KB of text plus about 30 KB of data,
+  bss and stack per process, so a shell and a few applets leave roughly a megabyte. Unless the
+  BusyBox item finds the no-MMU allocator fragmenting that away, the 4 MB machine is a full
+  target as far as memory goes.
+- *The CPU at 8 MHz is the limit, and it is the tick.* `legacy_timer_tick()` takes 4.3-6.2 ms at
+  16 MHz, so 9-12 ms of every 20 at 8 MHz: half the machine before any work is done, and a
+  scheduler wakeup is 60k cycles (8 ms at 8 MHz). The 8 MHz STFM boots to init in 12 s and will
+  run a shell, slowly; "usability floor" stays the Mega STE at 16 MHz until the tick is cheaper.
+  That work is `thoughts/20261203_tick_and_wakeup_cost.md`, and it, not the 4 MB, decides whether
+  the STFM is a full target or a "boots a shell" one.
+
+The console item also records what the IKBD taught about this kernel: every MFP source arrives at
+CPU level 6, the tick holds that level for up to 6 ms, and the ACIA buffers one byte for 1.3 ms;
+the keyboard copes, a future floppy or serial driver on the MFP will meet the same wall.
