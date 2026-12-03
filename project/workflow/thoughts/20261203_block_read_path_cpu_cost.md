@@ -16,7 +16,7 @@ summary: |
 
 ## 2026-12-03: Measured in the ACSI driver item
 
-From `active/20261203_acsi_host_driver.md`: `rootinit` reads 1 MB sequentially from
+From `completed/20261203_acsi_host_driver.md`: `rootinit` reads 1 MB sequentially from
 `/dev/acsi0p2` through the page cache in 4.5 s of emulated time at 8 MHz (226 KB/s) and 2.6 s
 on the Mega STE at 16 MHz with its cache on (396 KB/s), and `/proc/stat` shows all of it as
 system time, none idle. Hatari's command trace shows 16 ACSI commands (255 + 1

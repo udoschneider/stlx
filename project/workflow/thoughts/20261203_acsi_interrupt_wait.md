@@ -17,7 +17,7 @@ summary: |
 
 ## 2026-12-03: Seed from the ACSI driver item
 
-`active/20261203_acsi_host_driver.md` polls MFP GPIP bit 5 for every command byte and for the
+`completed/20261203_acsi_host_driver.md` polls MFP GPIP bit 5 for every command byte and for the
 data phase; one `acsi_command` costs about 1 ms of a 16 MHz machine and the CPU does nothing else
 meanwhile. MagiC's `wait_ACSI` (`kernel/bios/atari/modules/fdc.s` in the GPLv3 sources, read for
 the design only) shows the alternative: check GPIP first (the transfer may be done already), arm

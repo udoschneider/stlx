@@ -32,7 +32,7 @@ more than 32 KB apart and the link dies with `relocation truncated to fit: R_68K
 cure, now in `tools/userbuild.sh`: `-Wl,-u,__mulsi3,-u,__divsi3,-u,__udivsi3,-u,__modsi3,-u,__umodsi3`
 forces all of them in at once and adjacent; `-msep-data` matches how the toolchain was built. The
 same toolchain compiles the kernel and the TTP without this because neither links libgcc's
-division helpers from an archive. (From `active/20261203_acsi_host_driver.md`.)
+division helpers from an archive. (From `completed/20261203_acsi_host_driver.md`.)
 
 ## Kernel
 
@@ -42,7 +42,7 @@ The kernel mounts the `root=` device on `/root` inside the initramfs (`init/do_m
 pivots. The default cpio list (`usr/default_cpio_list`) has `dir /root 0700`; a hand-written
 `CONFIG_INITRAMFS_SOURCE` list that lacks it produces `VFS: Cannot open root device ... error -2`
 although the device, its partitions and the filesystem are all there, which sends you looking at
-the driver. Add `dir /root 700 0 0` to the list. (From `active/20261203_acsi_host_driver.md`.)
+the driver. Add `dir /root 700 0 0` to the list. (From `completed/20261203_acsi_host_driver.md`.)
 
 ### Do not time hardware with udelay() on this platform; count bus accesses
 
@@ -52,7 +52,7 @@ With HZ=50 and `loops_per_jiffy` calibrated to 6304 on the 16 MHz Mega STE, the 
 between DMA mode writes would be driven out of spec without any error message in Hatari, which
 needs no delay at all. Wait by reading a hardware register a known number of times instead (each
 access is a fixed number of bus cycles), as `acsi_settle()` does, and remember that the loop runs
-twice as long at 8 MHz. (From `active/20261203_acsi_host_driver.md`.)
+twice as long at 8 MHz. (From `completed/20261203_acsi_host_driver.md`.)
 
 ### On a 68000 the timer tick is the budget: profile it before anything else
 

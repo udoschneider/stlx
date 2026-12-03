@@ -16,7 +16,7 @@ summary: |
 
 ## 2026-12-03: Measured in the ACSI driver item
 
-`active/20261203_acsi_host_driver.md` footprint table: first boot `Slab: 220 kB`, with block layer,
+`completed/20261203_acsi_host_driver.md` footprint table: first boot `Slab: 220 kB`, with block layer,
 Atari partitions, ext2 and the driver `Slab: 576 kB` (read by `rootinit` from `/proc/meminfo`
 before its own read test; page cache at that moment 92 KB cached plus 16 KB buffers, so cache is
 not where the memory went). Free memory before init fell from 2740 KB to 2204 KB: 188 KB is the

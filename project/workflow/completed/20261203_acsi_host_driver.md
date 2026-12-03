@@ -12,6 +12,7 @@ depends_on: [first_boot_hatari_natfeats, ttp_kernel_loader]
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
 | Active  | 2026-12-03 |
+| Completed | 2026-12-03 |
 
 ## 2026-12-03: Split out of the initiative
 
@@ -195,6 +196,36 @@ the initiative's open question.
 
 Commits: `32cc747` kernel (patch 0005, initramfs `/root`), `81e6ede` rootinit and
 `tools/userbuild.sh`, `d7489b9` image tool, boot checks, test harness, READMEs.
+
+## 2026-12-03: Close-out
+
+Acceptance criteria walked with fresh runs of `tools/acsi-root-test.sh` (Mega STE with
+`-o "cpu=16 cache=on"`, logs `build/acsi-test-16/run1.log` and `run2.log`) on repo commit
+`d7489b9` with kernel patch 0005:
+
+1. Device detected, Atari partition table parsed, partitions in the log: **verified**,
+   `acsi0: target 0, Hatari EmulatedHarddisk, 16384 KB` and ` acsi0: AHDI p1 p2`.
+2. Root mounts from the Linux partition, `/init` on it runs, a written file is present after a
+   reboot: **verified**, `VFS: Mounted root (ext2 filesystem) on device 28:2`, boot 1 `marker
+   written`, boot 2 on the same image `marker found`; the same on the 8 MHz ST configuration.
+3. 1 MB sequential read without error, throughput recorded: **verified**, 2581 ms, 396 KB/s at
+   16 MHz with cache (226 KB/s at 8 MHz), in the "Results" section.
+4. ext2-vs-FAT decision and reason in this file: **verified**, "Decisions" section.
+
+Out of scope, confirmed not drifted into: no floppy, no TT / Falcon SCSI, no IDE, no write caching
+or other performance work (the throughput was measured and explained, not improved), and the real
+Mega STE run is the initiative's. The pre-existing checks (`tools/hatari-ttp-boot.sh` from the
+GEMDOS drive and with `-A`, `tools/hatari-boot.sh`) still exit 0; `-R` without a root line exits
+6 and `-e` with an absent text exits 7.
+
+**Intervention level: minor.** The maintainer answered the three activation questions and
+pointed at the MagiC sources and the vault page for the DMA wait and interlock design, which
+confirmed the polled approach and became the interrupt-wait thought; the detours (missing `/root`
+in the initramfs, libgcc's PC16 relocations, `udelay` precision, the 8 MHz EmuTOS default behind
+the "identical at 8 and 16 MHz" timing) were found and fixed from the logs, Hatari's command trace
+and `/proc/stat`. Recorded in `project/instrumentation/closeouts.csv`.
+
+Spawn-outs are listed in the "Results" section above and were written with it.
 
 ## Acceptance criteria
 
