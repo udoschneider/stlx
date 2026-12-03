@@ -16,8 +16,10 @@ The image holds two compilers:
   error. It is kept for host-side odds and ends only.
 - crosstool-ng, patched so that m68k may be built without an MMU, which builds
   the uClinux toolchain (gcc with `patches/gcc/`, uClibc-ng, elf2flt, bFLT with
-  separate data). `tools/kbuild.sh` compiles the kernel with it, and it is the
-  toolchain for BusyBox and other user programs. Build it once:
+  separate data). `tools/kbuild.sh` compiles the kernel with it,
+  `tools/userbuild.sh` the programs in `userland/` (static uClibc-ng, bFLT;
+  see that script for the link flags libgcc needs on a 68000), and it is the
+  toolchain for BusyBox later. Build it once:
 
 ```sh
 podman volume create stlx-xtools; podman volume create stlx-src

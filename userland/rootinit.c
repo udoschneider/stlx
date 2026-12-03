@@ -103,7 +103,9 @@ static void report_memory(void)
 		return;
 	}
 	for (p = buf; *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : p + strlen(p)) {
-		if (!strncmp(p, "MemTotal:", 9) || !strncmp(p, "MemFree:", 8)) {
+		if (!strncmp(p, "MemTotal:", 9) || !strncmp(p, "MemFree:", 8) ||
+		    !strncmp(p, "MemAvailable:", 13) || !strncmp(p, "Buffers:", 8) ||
+		    !strncmp(p, "Cached:", 7) || !strncmp(p, "Slab:", 5)) {
 			char *nl = strchr(p, '\n');
 
 			if (nl)

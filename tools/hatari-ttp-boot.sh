@@ -11,6 +11,13 @@
 #   -A        boot from an ACSI image instead: DIR.img, an Atari-partitioned
 #             image with one FAT partition made from DIR by atari-hd-image,
 #             plus an EMUDESK.INF whose autostart line starts the loader
+#   -I IMAGE  boot from this prepared ACSI image (tools/mkacsi-image.sh),
+#             which already holds LINUX.TTP, VMLINUX.BIN and the EMUDESK.INF
+#             autostart; nothing is copied into it, so two runs against the
+#             same image see each other's writes
+#   -R        require the root filesystem to mount: exit 6 unless the kernel
+#             printed "VFS: Mounted root"
+#   -e TEXT   require TEXT in the log (a line from init, say): exit 7 if absent
 #   -o OPTS   loader options placed before "--" (e.g. "cpu=16 cache=on")
 #   -x TEXT   expect the loader to refuse: exit 0 when it prints TEXT and
 #             no kernel banner follows
@@ -19,13 +26,22 @@
 #   -l FILE   keep the full Hatari log here (default: temp file, shown on failure)
 #   -m MACH   Hatari machine (default megaste), -c CLOCK (16), -r RAM MB (4)
 # The kernel command line defaults to "console=nfcon debug=nfcon".
+# HATARI_OPTS in the environment adds options to the hatari command line,
+# e.g. HATARI_OPTS="--trace scsi_cmd" to see every ACSI command.
 #
 # Exit status: 0 the banner and "Kernel command line: <given line>" appeared
 # (or, with -x, the loader refused as expected); 1 no banner within the
 # budget; 2 usage or setup error; 3 the kernel panicked after the banner;
 # 4 the banner appeared but the command line the kernel printed is not the
 # one given; 5 the loader printed an error instead of booting (or, with -x,
-# did not refuse).
+# did not refuse); 6 (-R) the root filesystem did not mount; 7 (-e) TEXT was
+# not in the log.
+#
+# Booting from a root partition: the kernel's built-in initramfs has an /init
+# that powers off, and a present /init makes the kernel skip mounting root=.
+# Pass "rdinit=/none" (a path that does not exist) with root= so the kernel
+# ignores the initramfs and mounts the partition; it prints one line that it
+# ignored the rdinit= and carries on.
 #
 # How it works: from the GEMDOS drive, Hatari autostarts C:\LINUX.TTP
 # through a virtual desktop INF file (--auto); from the ACSI image, where
@@ -44,16 +60,20 @@ ttp=$here/build/loader/LINUX.TTP
 initrd=
 dir=$here/build/boot
 acsi=
+image=
+require_root=
+expect_text=
 opts=
 expect=
 vbls=4000
 shot=
 log=
 machine=megaste clock=16 ram=4
-while getopts "k:t:i:d:Ao:x:n:s:l:m:c:r:h" opt; do
+while getopts "k:t:i:d:AI:Re:o:x:n:s:l:m:c:r:h" opt; do
   case $opt in
     k) kernel=$OPTARG ;; t) ttp=$OPTARG ;; i) initrd=$OPTARG ;; d) dir=$OPTARG ;;
-    A) acsi=1 ;; o) opts=$OPTARG ;; x) expect=$OPTARG ;; n) vbls=$OPTARG ;;
+    A) acsi=1 ;; I) image=$OPTARG ;; R) require_root=1 ;; e) expect_text=$OPTARG ;;
+    o) opts=$OPTARG ;; x) expect=$OPTARG ;; n) vbls=$OPTARG ;;
     s) shot=$OPTARG ;; l) log=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;;
     r) ram=$OPTARG ;;
     h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
@@ -63,20 +83,28 @@ done
 shift $((OPTIND - 1))
 cmdline=${*:-console=nfcon debug=nfcon}
 
-[ -f "$kernel" ] || { echo "no kernel at $kernel (run tools/kbuild.sh)" >&2; exit 2; }
-[ -f "$ttp" ] || { echo "no loader at $ttp (run tools/ttpbuild.sh)" >&2; exit 2; }
-[ -z "$initrd" ] || [ -f "$initrd" ] || { echo "no initrd at $initrd" >&2; exit 2; }
+if [ -z "$image" ]; then
+  [ -f "$kernel" ] || { echo "no kernel at $kernel (run tools/kbuild.sh)" >&2; exit 2; }
+  [ -f "$ttp" ] || { echo "no loader at $ttp (run tools/ttpbuild.sh)" >&2; exit 2; }
+  [ -z "$initrd" ] || [ -f "$initrd" ] || { echo "no initrd at $initrd" >&2; exit 2; }
+else
+  [ -f "$image" ] || { echo "no ACSI image at $image (run tools/mkacsi-image.sh)" >&2; exit 2; }
+fi
 tos=${EMUTOS:-$here/build/emutos/etos256uk.img}
 [ -f "$tos" ] || "$here/tools/fetch-emutos.sh" >/dev/null || exit 2
 
-# the boot directory: what a user would copy onto a TOS medium
-mkdir -p "$dir" || exit 2
-cp -f "$ttp" "$dir/LINUX.TTP" && cp -f "$kernel" "$dir/VMLINUX.BIN" || exit 2
-rm -f "$dir/INITRD.CPI"
 args="kernel=VMLINUX.BIN"
-if [ -n "$initrd" ]; then
-  cp -f "$initrd" "$dir/INITRD.CPI" || exit 2
-  args="$args initrd=INITRD.CPI"
+if [ -z "$image" ]; then
+  # the boot directory: what a user would copy onto a TOS medium
+  mkdir -p "$dir" || exit 2
+  cp -f "$ttp" "$dir/LINUX.TTP" && cp -f "$kernel" "$dir/VMLINUX.BIN" || exit 2
+  rm -f "$dir/INITRD.CPI"
+  if [ -n "$initrd" ]; then
+    cp -f "$initrd" "$dir/INITRD.CPI" || exit 2
+    args="$args initrd=INITRD.CPI"
+  fi
+elif [ -n "$initrd" ]; then
+  args="$args initrd=INITRD.CPI"   # expected inside the image
 fi
 [ -z "$opts" ] || args="$args $opts"
 args="$args -- $cmdline"
@@ -91,7 +119,9 @@ trap 'rm -rf "$work"' EXIT
 : > "$log"
 
 medium=(--harddrive "$dir" --auto 'C:\LINUX.TTP')
-if [ -n "$acsi" ]; then
+if [ -n "$image" ]; then
+  medium=(--acsi "0=$image")
+elif [ -n "$acsi" ]; then
   # one FAT partition on an Atari partition table (8 MB is the smallest),
   # holding the boot directory and EmuTOS's desktop file with an autostart
   img=${dir%/}.img
@@ -128,7 +158,7 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
   hatari --machine "$machine" --cpuclock "$clock" --memsize "$ram" --monitor mono \
     --tos "$tos" "${medium[@]}" --conout 2 \
     --natfeats on --fast-forward on --statusbar off --confirm-quit off \
-    --run-vbls "$vbls" --parse "$work/pexec.ini" >> "$log" 2>&1 </dev/null
+    --run-vbls "$vbls" --parse "$work/pexec.ini" ${HATARI_OPTS:-} >> "$log" 2>&1 </dev/null
 status=$?
 
 grep -E "^LINUX\.TTP:" "$log"
@@ -146,7 +176,7 @@ if [ -n "$expect" ]; then
 fi
 
 if grep -q "Linux version" "$log"; then
-  grep -E "Linux version|atarist:|Kernel command line|stlx init:|Memory:|Kernel panic|MemTotal|MemFree|initrd|Unpacking" "$log" |
+  grep -E "Linux version|atarist:|Kernel command line|stlx init:|stlx rootinit:|Memory:|Kernel panic|MemTotal|MemFree|initrd|Unpacking|acsi|AHDI|VFS:|EXT2-fs|rdinit" "$log" |
     grep -v "^LINUX\.TTP:"
   if grep -q "Kernel panic" "$log"; then
     echo "kernel panicked; log tail:" >&2
@@ -156,6 +186,16 @@ if grep -q "Linux version" "$log"; then
   if ! grep -qF "Kernel command line: $cmdline" "$log"; then
     echo "the kernel's command line is not the one given ($cmdline)" >&2
     exit 4
+  fi
+  if [ -n "$require_root" ] && ! grep -q "VFS: Mounted root" "$log"; then
+    echo "the root filesystem did not mount; log tail:" >&2
+    grep -v "^WARN : Bus Error reading" "$log" | tail -n 20 >&2
+    exit 6
+  fi
+  if [ -n "$expect_text" ] && ! grep -qF "$expect_text" "$log"; then
+    echo "'$expect_text' is not in the log; log tail:" >&2
+    grep -v "^WARN : Bus Error reading" "$log" | tail -n 20 >&2
+    exit 7
   fi
   exit 0
 fi

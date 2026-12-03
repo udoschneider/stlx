@@ -1,0 +1,86 @@
+#!/bin/bash
+# Make an ACSI disk image with an Atari (AHDI) partition table: a FAT boot
+# partition TOS reads, holding the loader and the kernel, and a Linux ext2
+# root partition.
+#
+# Usage: tools/mkacsi-image.sh [options] IMAGE BOOTDIR ROOTDIR
+#   -b MB     size of the FAT boot partition (default 8; 8 is the smallest
+#             size the FAT16 recipe below is known to work with on TOS)
+#   -r MB     size of the ext2 root partition (default 8)
+#   -v        show the partition table that was written
+# BOOTDIR is copied onto the boot partition as is (8.3 upper-case names, so
+# put LINUX.TTP, VMLINUX.BIN and, for autostart, an EMUDESK.INF there);
+# ROOTDIR becomes the root partition's content, plus /dev/console.
+#
+# Layout, in 512-byte sectors: sector 0 is the root sector with hd_siz at
+# 0x1c2 and the four partition entries at 0x1c6 (flag, 3-byte id, start,
+# size; big-endian; ids GEM/BGM for TOS, LNX for Linux). Partition 1 starts
+# at sector 1, partition 2 right after it. atari-hd-image (Hatari) writes a
+# DOS MBR instead, which TOS also reads but the kernel's Atari partition
+# parser does not, so this script writes the root sector itself and reuses
+# atari-hd-image's TOS-compatible FAT16 recipe (mkdosfs -A, 2 sectors per
+# cluster, sector count aligned to mtools' track size).
+set -euo pipefail
+boot_mb=8 root_mb=8 verbose=
+while getopts "b:r:vh" opt; do
+  case $opt in
+    b) boot_mb=$OPTARG ;; r) root_mb=$OPTARG ;; v) verbose=1 ;;
+    h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
+    *) exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -eq 3 ] || { echo "usage: $0 [-b MB] [-r MB] [-v] IMAGE BOOTDIR ROOTDIR" >&2; exit 2; }
+img=$1 bootdir=$2 rootdir=$3
+[ -d "$bootdir" ] || { echo "no boot directory $bootdir" >&2; exit 2; }
+[ -d "$rootdir" ] || { echo "no root directory $rootdir" >&2; exit 2; }
+PATH=/sbin:/usr/sbin:$PATH
+for t in mkdosfs mcopy mke2fs debugfs python3; do
+  command -v "$t" >/dev/null || { echo "$t not found" >&2; exit 2; }
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+boot_sectors=$((boot_mb * 2048))      # partition 1: sectors 1 .. boot_sectors-1
+root_sectors=$((root_mb * 2048))      # partition 2: boot_sectors .. +root_sectors
+total=$((boot_sectors + root_sectors))
+part1_size=$((boot_sectors - 1))
+id1=GEM; [ "$part1_size" -ge 32768 ] && id1=BGM   # TOS: BGM from 16 MB up
+
+# the root sector
+python3 -I - "$img" "$total" "$id1" 1 "$part1_size" LNX "$boot_sectors" "$root_sectors" <<'PY'
+import struct, sys
+img, total, id1, st1, sz1, id2, st2, sz2 = sys.argv[1:]
+rs = bytearray(512)
+struct.pack_into(">I", rs, 0x1c2, int(total))
+for i, (pid, st, sz) in enumerate(((id1, st1, sz1), (id2, st2, sz2))):
+    struct.pack_into(">B3sII", rs, 0x1c6 + 12 * i, 0x01, pid.encode(), int(st), int(sz))
+with open(img, "wb") as f:
+    f.write(rs)
+    f.truncate(int(total) * 512)
+PY
+
+# the FAT boot partition, atari-hd-image's recipe
+tracksize=32
+clusters=$((part1_size / 2))
+while [ $clusters -gt 32765 ]; do clusters=$((clusters / 2)); tracksize=$((tracksize * 2)); done
+fat_sectors=$((part1_size / tracksize * tracksize))
+mkdosfs -A -F 16 -n STLX -C "$work/boot.fat" $((fat_sectors / 2)) > /dev/null
+if [ -n "$(ls -A "$bootdir")" ]; then
+  MTOOLS_NO_VFAT=1 mcopy -i "$work/boot.fat" -spm "$bootdir"/* :: 
+fi
+dd if="$work/boot.fat" of="$img" bs=512 seek=1 conv=notrunc status=none
+
+# the ext2 root partition, populated from ROOTDIR without root privileges
+mke2fs -q -F -t ext2 -b 1024 -L stlxroot -d "$rootdir" -E root_owner=0:0 \
+  "$work/root.ext2" $((root_sectors / 2))
+debugfs -w -R "mkdir dev" "$work/root.ext2" > /dev/null 2>&1 || true
+debugfs -w -R "mknod dev/console c 5 1" "$work/root.ext2" > /dev/null
+dd if="$work/root.ext2" of="$img" bs=512 seek="$boot_sectors" conv=notrunc status=none
+
+if [ -n "$verbose" ]; then
+  printf '%s: %d sectors (%d MB)\n' "$img" "$total" $((total / 2048))
+  printf '  1 %s start %d size %d (FAT16, %d KB usable)\n' "$id1" 1 "$part1_size" $((fat_sectors / 2))
+  printf '  2 LNX start %d size %d (ext2)\n' "$boot_sectors" "$root_sectors"
+fi
