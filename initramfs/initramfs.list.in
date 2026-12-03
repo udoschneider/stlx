@@ -1,0 +1,6 @@
+# usr/gen_init_cpio list for the first-boot initramfs. tools/kbuild.sh
+# substitutes @OUT@ with the build output directory.
+dir /dev 755 0 0
+nod /dev/console 600 0 0 c 5 1
+dir /proc 755 0 0
+file /init @OUT@/init.bflt 755 0 0
