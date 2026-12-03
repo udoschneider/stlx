@@ -23,6 +23,17 @@
 #             no kernel banner follows
 #   -n VBLS   give up after this many frames (default 4000; mono is 71 Hz)
 #   -s FILE   PNG screenshot of the ST screen two frames before the budget ends
+#             (with -K: taken by the driver, whenever it asks for it)
+#   -S COND   with -s and without -K: take the screenshot when the debugger
+#             condition COND first holds instead of at the frame budget, e.g.
+#             '(\$3f8000).l = \$ffffffff' for the moment the kernel inverts
+#             the top of the TOS screen (the early marker bar)
+#   -K PROG   run PROG alongside Hatari as the driver of an interactive run:
+#             PROG SOCKET LOG SHOT WORKDIR is started first and listens on
+#             SOCKET, Hatari connects to it (--control-socket) and takes key
+#             events and shortcuts from it; Hatari's screenshots land in
+#             WORKDIR for PROG to move to SHOT; tools/fbcon-drive.py is the
+#             one driver
 #   -l FILE   keep the full Hatari log here (default: temp file, shown on failure)
 #   -m MACH   Hatari machine (default megaste), -c CLOCK (16), -r RAM MB (4)
 # The kernel command line defaults to "console=nfcon debug=nfcon".
@@ -68,14 +79,15 @@ expect=
 vbls=4000
 shot=
 log=
+driver= shotcond=
 machine=megaste clock=16 ram=4
-while getopts "k:t:i:d:AI:Re:o:x:n:s:l:m:c:r:h" opt; do
+while getopts "k:t:i:d:AI:Re:o:x:n:s:l:m:c:r:K:S:h" opt; do
   case $opt in
     k) kernel=$OPTARG ;; t) ttp=$OPTARG ;; i) initrd=$OPTARG ;; d) dir=$OPTARG ;;
     A) acsi=1 ;; I) image=$OPTARG ;; R) require_root=1 ;; e) expect_text=$OPTARG ;;
     o) opts=$OPTARG ;; x) expect=$OPTARG ;; n) vbls=$OPTARG ;;
     s) shot=$OPTARG ;; l) log=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;;
-    r) ram=$OPTARG ;;
+    r) ram=$OPTARG ;; K) driver=$OPTARG ;; S) shotcond=$OPTARG ;;
     h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
     *) exit 2 ;;
   esac
@@ -149,17 +161,39 @@ setopt dec
 w "basepage+0x80" ${#args}
 l $work/args "basepage+0x81"
 INI
-if [ -n "$shot" ]; then
+# a run that reaches the frame budget is a run that hung or looped: the CPU
+# registers at that moment go into the log (look the pc up in System.map)
+printf 'r\nc\n' > "$work/budget.ini"
+echo "b VBL > $((vbls - 1)) :once :file $work/budget.ini" >> "$work/pexec.ini"
+
+control=()
+if [ -n "$driver" ]; then
+  # the driver owns the socket and the screenshot; Hatari connects to it
+  [ -x "$driver" ] || { echo "driver $driver is not executable" >&2; exit 2; }
+  shotfile=${shot:-$work/shot.png}
+  mkdir -p "$(dirname "$shotfile")"
+  "$driver" "$work/ctl.sock" "$log" "$(readlink -f "$shotfile")" "$work" &
+  driver_pid=$!
+  for _ in $(seq 50); do [ -S "$work/ctl.sock" ] && break; sleep 0.1; done
+  [ -S "$work/ctl.sock" ] || { echo "driver did not open $work/ctl.sock" >&2; exit 2; }
+  control=(--control-socket "$work/ctl.sock" --screenshot-dir "$work")
+elif [ -n "$shot" ]; then
   printf 'screenshot %s\nc\n' "$(readlink -f "$shot")" > "$work/shot.ini"
-  echo "b VBL > $((vbls - 2)) :once :file $work/shot.ini" >> "$work/pexec.ini"
+  echo "b ${shotcond:-VBL > $((vbls - 2))} :once :file $work/shot.ini" >> "$work/pexec.ini"
 fi
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
   hatari --machine "$machine" --cpuclock "$clock" --memsize "$ram" --monitor mono \
     --tos "$tos" "${medium[@]}" --conout 2 \
     --natfeats on --fast-forward on --statusbar off --confirm-quit off \
-    --run-vbls "$vbls" --parse "$work/pexec.ini" ${HATARI_OPTS:-} >> "$log" 2>&1 </dev/null
+    --run-vbls "$vbls" --parse "$work/pexec.ini" "${control[@]}" ${HATARI_OPTS:-} >> "$log" 2>&1 </dev/null
 status=$?
+if [ -n "$driver" ]; then
+  wait "$driver_pid"
+  driver_status=$?
+  grep "^fbcon-drive:\|^[a-z-]*-drive:" "$log" | tail -n 12
+  [ "$driver_status" -eq 0 ] || echo "driver $driver exited $driver_status" >&2
+fi
 
 grep -E "^LINUX\.TTP:" "$log"
 if [ -n "$expect" ]; then
