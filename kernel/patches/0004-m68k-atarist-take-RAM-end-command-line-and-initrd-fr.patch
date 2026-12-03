@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Thu, 3 Dec 2026 16:35:01 +0000
+Subject: [PATCH] m68k: atarist: take RAM end, command line and initrd from the
+ TOS loader
+
+The TOS-side loader (LINUX.TTP in stlx) enters the kernel with d0 = "STLX"
+and a0 pointing at a handoff block: phystop, the screen base, a command
+line, an optional initramfs in RAM and the _MCH cookie (stlx
+docs/boot-handoff.md). head.S takes _ramend from the block before anything
+else runs, config_BSP copies the command line out, reserves the 32 KB
+screen and the initrd with memblock, and reports what it got.
+
+Without the magic in d0 (the Hatari debugger's loadbin path) nothing
+changes: CONFIG_RAMSIZE and CONFIG_BOOTPARAM_STRING stay in force. For that
+setup_no.c now treats CONFIG_BOOTPARAM as the fallback when config_BSP left
+the command line empty, instead of unconditionally overwriting it.
+
+CONFIG_ATARI_ST_MEGASTE is gone: the loader sets the Mega STE CPU control
+register from its own command line (cpu=, cache=), so one kernel runs on
+an ST, STE and Mega STE.
+---
+ arch/m68k/68000/atarist/config.c | 64 ++++++++++++++++++++++++++++++--
+ arch/m68k/68000/head.S           | 19 ++++++++++
+ arch/m68k/Kconfig.machine        |  9 -----
+ arch/m68k/include/asm/atarist.h  | 30 +++++++++++++--
+ arch/m68k/kernel/setup_no.c      |  5 ++-
+ 5 files changed, 110 insertions(+), 17 deletions(-)
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index e7cf6198d..c0860eb3d 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -20,6 +20,9 @@
+ #include <linux/clocksource.h>
+ #include <linux/timekeeping.h>
+ #include <linux/mm.h>
++#include <linux/memblock.h>
++#include <linux/initrd.h>
++#include <linux/string.h>
+ #include <asm/sections.h>
+ #include <asm/machdep.h>
+ #include <asm/natfeat.h>
+@@ -107,6 +110,61 @@ static void atarist_reset(void)
+ 	reseth();
+ }
+ 
++/*
++ * The loader's handoff block (docs/boot-handoff.md in stlx). head.S has
++ * already taken _ramend from it; here the command line is copied out and
++ * the screen and the initrd are kept away from the allocator. The block
++ * itself lies in what becomes free RAM, so nothing may point into it after
++ * this returns. Without a loader (Hatari's loadbin) the configuration's
++ * RAM size and CONFIG_BOOTPARAM_STRING stay in force.
++ */
++static void __init atarist_handoff_init(char *command, int len)
++{
++	struct atarist_handoff *h = atarist_handoff;
++
++	if (!h) {
++		pr_info("atarist: no loader handoff: RAM end 0x%lx and command line from the configuration\n",
++			_ramend);
++		return;
++	}
++
++	if (h->cmdline)
++		strscpy(command, (const char *)h->cmdline, len);
++
++	if (h->screen && h->screen < _ramend)
++		memblock_reserve(h->screen,
++				 min_t(unsigned long, ATARIST_SCREEN_SIZE,
++				       _ramend - h->screen));
++
++#ifdef CONFIG_BLK_DEV_INITRD
++	if (h->initrd_start && h->initrd_end > h->initrd_start &&
++	    h->initrd_end <= _ramend) {
++		initrd_start = h->initrd_start;
++		initrd_end = h->initrd_end;
++		memblock_reserve(initrd_start & PAGE_MASK,
++				 PAGE_ALIGN(initrd_end) - (initrd_start & PAGE_MASK));
++	}
++#endif
++
++	pr_info("atarist: loader handoff v%u: RAM end 0x%x (%u KB), screen at 0x%x, machine %08x, initrd 0x%x-0x%x\n",
++		h->version, h->ram_end, h->ram_end / 1024, h->screen,
++		h->machine, h->initrd_start, h->initrd_end);
++}
++
++#ifdef CONFIG_BLK_DEV_INITRD
++/*
++ * The loader places the initrd on its own pages (page aligned start, nothing
++ * after it on the last page), so once it is unpacked whole pages go back,
++ * not only the ones strictly inside [start, end) as the generic version
++ * frees.
++ */
++void __init free_initrd_mem(unsigned long start, unsigned long end)
++{
++	free_reserved_area((void *)(start & PAGE_MASK), (void *)PAGE_ALIGN(end),
++			   -1, "initrd");
++}
++#endif
++
+ void __init config_BSP(char *command, int len)
+ {
+ 	/* Faults from here on are reported instead of bombing into TOS. */
+@@ -126,10 +184,8 @@ void __init config_BSP(char *command, int len)
+ 	MFP_TCDCR = 0;
+ 	MFP_VR = MFP_VECTOR_BASE;	/* bit 3 clear: automatic end of interrupt */
+ 
+-#ifdef CONFIG_ATARI_ST_MEGASTE
+-	/* Mega STE: 16 MHz with the cache on. Harmless in Hatari, fatal on an ST. */
+-	MSTE_CPU_CTRL = 0x03;
+-#endif
++	/* RAM end, command line, initrd and screen from the loader, if any. */
++	atarist_handoff_init(command, len);
+ 
+ 	mach_sched_init = atarist_sched_init;
+ 	mach_reset = atarist_reset;
+diff --git a/arch/m68k/68000/head.S b/arch/m68k/68000/head.S
+index 140220662..644904af0 100644
+--- a/arch/m68k/68000/head.S
++++ b/arch/m68k/68000/head.S
+@@ -55,6 +55,11 @@ _ramstart:
+ 	.long	0
+ _ramend:
+ 	.long	0
++#ifdef CONFIG_ATARI_ST
++.global atarist_handoff
++atarist_handoff:
++	.long	0
++#endif
+ 
+ __HEAD
+ 
+@@ -191,7 +196,21 @@ _copy_initmem:
+  *****************************************************************************/
+ 	movel	#CONFIG_VECTORBASE,_ramvec	/* set vector base location */
+ 	movel	#CONFIG_RAMBASE,_rambase	/* set the base of RAM */
++#ifdef CONFIG_ATARI_ST
++	/*
++	 * The TOS-side loader enters with d0 = "STLX" and a0 pointing at
++	 * its handoff block, whose third long is the end of RAM (phystop).
++	 * See docs/boot-handoff.md in stlx. Without it RAMEND applies.
++	 */
++	movel	#RAMEND, %d1
++	cmpl	#0x53544c58, %d0
++	jne	1f
++	movel	%a0, atarist_handoff
++	movel	%a0@(8), %d1
++1:	movel	%d1, _ramend			/* set end ram addr */
++#else
+ 	movel	#RAMEND, _ramend		/* set end ram addr */
++#endif
+ 	lea	__bss_stop,%a1
+ 	movel	%a1,_ramstart
+ 
+diff --git a/arch/m68k/Kconfig.machine b/arch/m68k/Kconfig.machine
+index 9ef772f23..204a458b7 100644
+--- a/arch/m68k/Kconfig.machine
++++ b/arch/m68k/Kconfig.machine
+@@ -14,15 +14,6 @@ config ATARI_ST
+ 	  This is separate from ATARI, which is the MMU kernel for TT, Falcon
+ 	  and Medusa.
+ 
+-config ATARI_ST_MEGASTE
+-	bool "Mega STE: switch to 16 MHz with cache at boot"
+-	depends on ATARI_ST
+-	default y
+-	help
+-	  Write 3 to the Mega STE CPU control register ($ffff8e21) during
+-	  platform setup. Say N for a kernel that must also run on an ST or
+-	  STE, where that register does not exist and the write bus-errors.
+-
+ config AMIGA
+ 	bool "Amiga support"
+ 	depends on MMU
+diff --git a/arch/m68k/include/asm/atarist.h b/arch/m68k/include/asm/atarist.h
+index 4aec9ac45..74edcf075 100644
+--- a/arch/m68k/include/asm/atarist.h
++++ b/arch/m68k/include/asm/atarist.h
+@@ -83,12 +83,36 @@
+ #define IRQ_ATARIST_MFP_FIRST	IRQ_ATARIST_MFP(0)
+ #define IRQ_ATARIST_MFP_LAST	IRQ_ATARIST_MFP(15)
+ 
+-/* Mega STE: bit 0 selects 16 MHz, bit 1 enables the cache */
+-#define MSTE_CPU_CTRL	ST_REG8(0xffff8e21)
+-
+ /* TOS system variables that survive into the kernel (not touched by it) */
+ #define TOS_SYSBASE	(*(volatile unsigned long *)0x4f2)
+ 
++/* The TOS screen is 32 KB, at the top of RAM under TOS */
++#define ATARIST_SCREEN_SIZE	0x8000
++
++/*
++ * Handoff from the TOS-side loader (LINUX.TTP), see docs/boot-handoff.md in
++ * stlx. At entry d0 holds ATARIST_HANDOFF_MAGIC and a0 points at this
++ * block; head.S keeps the pointer in atarist_handoff and takes _ramend from
++ * it. Without the magic (Hatari's loadbin) atarist_handoff stays NULL and
++ * CONFIG_RAMSIZE / CONFIG_BOOTPARAM apply. The first three fields never
++ * change; a later version appends fields.
++ */
++#define ATARIST_HANDOFF_MAGIC	0x53544c58	/* "STLX" */
++#define ATARIST_HANDOFF_VERSION	1
++
++struct atarist_handoff {
++	u32 magic;
++	u32 version;
++	u32 ram_end;		/* phystop */
++	u32 screen;		/* _v_bas_ad, 0 if unknown */
++	u32 cmdline;		/* NUL-terminated kernel command line, 0 if none */
++	u32 initrd_start;	/* initramfs cpio in RAM, 0/0 if none */
++	u32 initrd_end;
++	u32 machine;		/* _MCH cookie: 0 ST, 0x10000 STE, 0x10010 Mega STE */
++};
++
++extern struct atarist_handoff *atarist_handoff;
++
+ struct pt_regs;
+ 
+ /* vectors.S and ints.c */
+diff --git a/arch/m68k/kernel/setup_no.c b/arch/m68k/kernel/setup_no.c
+index f724875b1..1b4dd257c 100644
+--- a/arch/m68k/kernel/setup_no.c
++++ b/arch/m68k/kernel/setup_no.c
+@@ -89,7 +89,10 @@ void __init setup_arch(char **cmdline_p)
+ 	config_BSP(&command_line[0], sizeof(command_line));
+ 
+ #if defined(CONFIG_BOOTPARAM)
+-	strscpy(&command_line[0], CONFIG_BOOTPARAM_STRING, sizeof(command_line));
++	/* the compiled-in line is the default; one found by config_BSP() wins */
++	if (!command_line[0])
++		strscpy(&command_line[0], CONFIG_BOOTPARAM_STRING,
++			sizeof(command_line));
+ #endif /* CONFIG_BOOTPARAM */
+ 
+ 	process_uboot_commandline(&command_line[0], sizeof(command_line));
