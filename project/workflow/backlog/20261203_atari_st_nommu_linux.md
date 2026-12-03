@@ -301,7 +301,7 @@ Decisions this promotion fixes that the reviews found unrecorded:
 
 ## 2026-12-03: First boot measured (answers the first open question's data part)
 
-From `active/20261203_first_boot_hatari_natfeats.md`: the no-MMU kernel with NatFeats console
+From `completed/20261203_first_boot_hatari_natfeats.md`: the no-MMU kernel with NatFeats console
 only, no block layer, no VT, no network, is 956 KB on disk (`vmlinux.bin`), 982 KB resident with
 bss, and leaves **2764 KB free after init** of the 4064 KB the kernel sees on the Mega STE 4 MB
 configuration (`MemTotal` 3064 KB; the rest is the kernel and the reserved low RAM). Boot to a

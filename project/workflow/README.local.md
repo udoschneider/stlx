@@ -17,11 +17,15 @@ The spec refers to regenerating the indexes and resolving the sparring vault wit
 
 ## Close-out
 
-The spec states the obligations at close-out — walk each `## Acceptance criteria` bullet before an item may move to `completed/`, and record an intervention level per closure — but names nothing that performs them. Name yours here: the skill or command, what it walks, and where the intervention record is written.
+Done by hand: walk each `## Acceptance criteria` bullet with a fresh verification run, then the
+`## Out of scope` bullets, in a `## YYYY-MM-DD: Close-out` section of the item that also names the
+intervention level and the spawn-outs. For kernel items the verification run is `tools/hatari-boot.sh`.
 
 ## Instrumentation
 
-If you keep a durable record of closures, cadences, or intervention levels, say where it lives and what reads it. The pipeline works without any of this.
+`project/instrumentation/closeouts.csv`: one row per item moved to `completed/`
+(`date,slug,intervention,commit`). Nothing reads it yet; `/prune-completed` should check the row
+exists before deleting a doc.
 
 ## Domain vocabulary
 

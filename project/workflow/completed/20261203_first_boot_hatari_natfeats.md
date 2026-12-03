@@ -11,6 +11,7 @@ band: mvp
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
 | Active  | 2026-12-03 |
+| Completed | 2026-12-03 |
 
 ## 2026-12-03: Split out of the initiative
 
@@ -122,6 +123,38 @@ step and the toolchain for it is built (`stlx-xtools` podman volume, 21 min). Th
 HZ=50 was not re-profiled after the fix (Hatari's profiler stopped cooperating once the kernel
 powered the emulator off before the end breakpoint); boot time went from "not in 4.7 minutes"
 to under 7 seconds.
+
+## 2026-12-03: Close-out
+
+Acceptance criteria walked with a fresh run of `tools/hatari-boot.sh` on commit `3ec8bb3`:
+
+1. Banner on the host via NatFeats in headless Hatari (megaste, 16 MHz, 4 MB, mono): **verified**,
+   `Linux version 7.3.5-g22e500d5d7a8-dirty` on stderr.
+2. Reaches `init`; `/init` prints a line; kernel image size and free memory after init printed:
+   **verified**, `kernel image 956 KB ... free 2740 KB before init`, then `/init` prints
+   `MemFree: 2764 kB`.
+3. `tools/hatari-boot.sh` exits non-zero without the banner within a fixed frame budget, zero
+   otherwise: **verified**, exit 0 on the boot, exit 1 with `-n 40` and with 64 KB of zeros as
+   the kernel; exit 3 on a panic after the banner is an addition.
+4. Base commit recorded in README or `BASE`: **verified**, `BASE` and README; a fresh
+   `tools/fetch-kernel.sh` clone plus `kernel/patches/` reproduces `arch/m68k` identically.
+
+Out of scope, confirmed not drifted into: no `.TTP` loader (Hatari debugger loads the binary), no
+VT, framebuffer or input in `atarist_defconfig`, no block layer or storage driver.
+
+**Intervention level: none.** The maintainer answered the activation question and nothing else;
+the three detours (Debian gcc alignment, ROM-mapped vectors 0-1, HZ=100 saturation) were found
+and fixed from Hatari's log and profiler. Recorded in `project/instrumentation/closeouts.csv`.
+
+**Spawn-outs:**
+
+- `project/lessons.md` § "Compile a 68000 kernel with a uClinux-target gcc" and § "On a 68000 the
+  timer tick is the budget" (cross-cutting; the item-specific numbers stay here).
+- `thoughts/20261203_hz25_alternate_timer_c_ticks.md`: HZ=25 by ticking on every other Timer C
+  interrupt, gated on evidence from the 8 MHz boot.
+- The footprint numbers are in the initiative (`backlog/20261203_atari_st_nommu_linux.md`,
+  section "First boot measured"). No reference doc: the operational knowledge is in `README.md`,
+  `docker/README.md` and the script headers.
 
 ## Acceptance criteria
 
