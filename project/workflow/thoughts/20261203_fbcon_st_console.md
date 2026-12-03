@@ -3,9 +3,9 @@ type: code
 band: mvp
 depends_on: [first_boot_hatari_natfeats, ttp_kernel_loader, acsi_host_driver]
 summary: |
-  The fbcon milestone of the Atari ST initiative: kernel text on the ST hi-res screen the loader
-  hands over, typed IKBD keys arriving at init through a VT. Settles minimal fbdev vs atafb,
-  minimal ACIA driver vs atakeyb, and whether BusyBox is part of it; footprint measured.
+  The fbcon milestone: kernel text on the ST hi-res screen the loader hands over and IKBD keys
+  arriving at init through a VT, Hatari-verified. Sparred: minimal fbdev with its own 1-bpp
+  blitters (not atafb), ~150-line ACIA input driver, BusyBox and ST medium as own items.
 ---
 
 # ST hi-res framebuffer console and IKBD keyboard
@@ -171,3 +171,185 @@ Proposal: fold the early bar into this item and delete the thought with a proven
   `<vault_root>/wiki/EmuTOS.md`. No vault note on fbcon, atafb or the IKBD protocol itself.
 - `project/lessons.md` § "Do not time hardware with udelay()" (ACIA and IKBD waits, if any,
   count register reads).
+
+## 2026-12-03: Socratic and adversarial rounds
+
+Four Socratic questions, four adversarial challenges, maintainer's answers recorded as decisions.
+
+**Socratic.**
+
+1. *Colour monitor.* First answer: ST medium (640x200x2) as a second text mode now. Pushed back:
+   it reverses the initiative's recorded scope and doubles the framebuffer half (interleaved
+   planes need atafb's `iplan2p2` routines, a palette, the 8x8 font, a second Hatari
+   configuration with its own screenshot). Settled: **mono is this item; medium resolution is
+   its own item once mono works; the driver is shaped for it** (a mode table with one entry,
+   blitter ops per visual, a palette hook, 8x8 and 8x16 both compiled in so fbcon picks 8x16 at
+   640x400 and 8x8 at 640x200). The initiative gets a dated section at promotion revising
+   "colour modes later if ever" to "medium-resolution text console, follow-up item".
+2. *Where the item ends.* **Hatari closes it.** The Mega STE run stays in the initiative's
+   acceptance run, as for ACSI; the dev server cannot reach the machine.
+3. *Keymap.* **US keymap is fine**; the German layout is `loadkeys` from user space later.
+4. (Folded into 1.) Fonts: both 8x8 and 8x16 compiled in, 6 KB of data.
+
+**Adversarial.**
+
+1. *BusyBox.* Separate item, agreed on both sides; but step 5 of the work plan ("propose the
+   8 MHz / 4 MB decision") overreached: a kernel with fbcon and a 78 KB `rootinit` is not the
+   "usable working set" the initiative's open question asks about. **Accepted:** this item
+   reports the kernel-side numbers; the decision is proposed only if they alone settle it,
+   otherwise explicitly deferred to the BusyBox item, with nugget's BusyBox bFLT size as a
+   labelled estimate. **Accepted:** a `busybox_userland` thought is seeded at promotion, because
+   `backlog/20261203_tos_installer.md` already requires "the BusyBox shell" and the dependency
+   must be real.
+2. *Measuring atafb.* "Both measured like SCSI-vs-block" is not available: atafb does not
+   compile in the no-MMU tree, so measuring it as a no-MMU build means porting it, which is the
+   decision made by the cost of measuring. **Accepted:** `atafb.o` is built under the MMU
+   `atari_defconfig` with the same compiler in a scratch output directory for its text/data
+   size (**caveat recorded: an MMU-build number, same compiler and flags, not identical**), its
+   owned lines are counted (3474 plus `iplan2p2` plus a shim for the MMU-only headers); VT +
+   fbcon + fb core + fonts + input are measured as no-MMU config deltas because they are the
+   same under both options and dwarf the driver choice; the minimal driver is measured once
+   written. Decision rule: image bytes and lines owned, both in the item.
+3. *Verification.* The keyboard criterion (keys echoed by init to the log) and the screenshot
+   criterion (banner visible) prove more joined than apart. **Accepted test shape:** one script
+   in `tools/` with distinct exit codes; the init prints a prompt, the script injects a known
+   string plus Enter over the control socket, init echoes the line to the NatFeats log, the
+   screenshot is triggered over the socket when the echo appears (a `hatari-shortcut` command,
+   to be verified headless like the key events) and must contain the banner's glyph pattern and
+   the typed string's (the VT echoes typed characters itself). Negatives: a mouse button event
+   after the driver disabled the mouse yields no key; a run without `console=tty0` fails the
+   screenshot check, since the TOS text left on the screen is not blank. The glyph check is a
+   Python helper (`-I`) rendering the string from the kernel's own font data, no OCR.
+4. *Screen marker.* **Fold in the first bar only**: `config_BSP` inverts the top 16 scan lines of
+   the reserved screen after reading the handoff (1280 bytes, one line), which on the real
+   machine separates "jump failed" from "died before fbcon took over" and in Hatari is the first
+   non-blank thing the screenshot check is tested against. Bars two and three are superseded by
+   fbcon replaying the log buffer at takeover. `thoughts/20261203_screen_marker_on_real_hardware.md`
+   is fully harvested and is deleted at promotion with a provenance note here.
+
+**Raised by the maintainer, answered.**
+
+- *Reuse the TOS Line-A routines (ROM, no RAM cost)?* **Rejected.** The kernel loads at 0x1000
+  and owns everything above it, where TOS keeps its BSS, the Line-A variable block and the VDI
+  font headers that TEXTBLT reads; the ROM code survives, its data does not. Keeping it alive
+  would reserve tens of KB of TOS low RAM, more than the mono blitting code (about 2 KB), and
+  Line-A is not reentrant (no printk from interrupt context) and differs between TOS 1.04, 2.06
+  and EmuTOS, which breaks "Hatari closes it". The ROM 8x16 system font is data in VDI form
+  layout and would have to be converted into RAM, so it saves nothing over `font_8x16.c`.
+- *Hand-optimised VDI routines in MagiC for the framebuffer?* Kept as a performance seed, not
+  for this item: if fbcon's generic blitting and `copyarea` scrolling are too slow at 8 MHz,
+  EmuTOS's VDI (`vdi/`, GPLv2) is adaptable and MagiC's (`build/magicmac/src/kernel/vdi`,
+  GPLv3) is readable for technique only. The scroll cost is measured in this item and written
+  down; optimising it is not in scope.
+
+## 2026-12-03: Subagent stance review
+
+Three fresh-context reviewers, each given only this file, at most 250 words, both priority-extreme
+bundles represented (future-self from the Must Have bundle; domain canonicality and cost owner
+from the Should / Nice to Have bundle).
+
+### Domain canonicality (Linux/m68k, ST hardware)
+
+Critique, most important first, each checked against the tree before the response:
+
+1. "it replays the printk buffer, so the banner is on the screen too" is the wrong mechanism:
+   `CON_PRINTBUFFER` replay happens when `con_init` registers the VT console (console_initcall,
+   onto dummycon) and lands in the VC's screen buffer; fbcon's takeover redraws that 80x25
+   buffer. "Linux version" has scrolled off by then. Match init's prompt and the typed string.
+2. "fbcon scrolls by `copyarea`" is outdated: since 5.17 `fb_scrollmode()` is `SCROLL_REDRAW`
+   unless `CONFIG_FRAMEBUFFER_CONSOLE_LEGACY_ACCELERATION=y` and the driver sets
+   `FBINFO_HWACCEL_COPYAREA` / `FBINFO_READS_FAST`. Redraw re-blits every changed cell through
+   the generic imageblit, whose 1-bpp path is the per-4-pixel `fb_bitmap4x_imageblit`, so a
+   scrolled line costs seconds at 8 MHz, not 20 ms. The 20 ms figure is `atafb_mfb.c`'s
+   byte-aligned memmove, which "the generic `cfb_*`" plan discards. Keep those 89 lines.
+3. "the MIDI ACIA drained" is incomplete: both ACIAs pull GPIP 4 low (level), the MFP sees edges
+   (AER bit 4 must stay 0), so the handler must loop until neither ACIA has its IRQ bit set
+   (atakeyb's `repeat:`), else a byte arriving mid-handler silences the keyboard for good.
+4. With TOS's joystick event reporting on, mouse buttons come back as 0xFE/0xFF joystick
+   packets; 0x1A is what makes the negative test valid, say so.
+5. "Hardware scrolling via the Shifter base" is fbdev ypan and needs `yres_virtual > yres`, more
+   than the reserved 32 KB. Dead.
+6. "no palette": MONO polarity is palette register 0 bit 0 ($FFFF8240), inherited from TOS.
+   Write it.
+7. Unmentioned: `register_framebuffer` kmallocs an 8 KB pixmap; consolemap / unimap and
+   `defkeymap` tables; `DUMMY_CONSOLE_COLUMNS/ROWS` must be 80x25 or the takeover resizes;
+   knobs `CONSOLE_TRANSLATIONS`, `VT_HW_CONSOLE_BINDING`, `FB_DEVICE`; the 5 Hz cursor blink.
+
+Response: **accepted, all seven; 1 and 2 are load-bearing.** (1) The screenshot check matches
+init's prompt line and the typed string, not the banner; the banner stays a NatFeats-log
+criterion. (2) Verified in `fbcon.c`: with legacy acceleration on, `SCROLL_MOVE` is chosen when
+`FBINFO_READS_FAST` is set or `FBINFO_HWACCEL_COPYAREA` is set without `HWACCEL_IMAGEBLIT`. The
+driver therefore ships its own three ops for 1 bpp (fillrect and copyarea adapted from
+`atafb_mfb.c`, GPLv2, 89 lines; an imageblit for byte-aligned 8-pixel-wide glyphs, 16 byte
+stores per glyph) and sets those flags; "generic `cfb_*`" is withdrawn. (3) The handler loops on
+both ACIA status registers; AER bit 4 stays 0. (4) 0x12 and 0x1A at init, both named in the
+negative test. (5) Dropped. (6) Palette register 0 is written and the visual declared to match:
+`fb.h` defines `MONO01` as 1 = black and `MONO10` as 1 = white, atafb declares `MONO10` for
+`ST_HIGH`, so the pair is checked on the first screenshot rather than assumed. (7) The driver
+supplies a small static pixmap (fbcon needs at most one text row of glyphs, 1280 bytes), the
+knobs go into the config step, the cursor timer is listed under costs.
+
+### Cost owner (RAM, 8 MHz CPU, image, maintainer time)
+
+Critique: (1) VT + fbcon + input "dwarf the driver choice" yet the spar is all about the driver;
+`CONSOLE_TRANSLATIONS`, `VT_HW_CONSOLE_BINDING`, `MAX_NR_CONSOLES`, default keymaps,
+`selection.c` are never trimmed, so a config delta measures the wrong number. (2) "The 8 MHz run
+is a boot check, not a timing" excludes the cost a person at the machine sees: with
+`console=tty0` every printk draws synchronously under `console_lock`. Measure it. (3) The 5 Hz
+cursor blink and `EV_REP` soft repeat are periodic CPU on top of the tick; not listed. (4) "8x8
+and 8x16 both compiled in", "a mode table with one entry, blitter ops per visual, a palette hook"
+is speculative generality for a deferred item; delete. (5) The `atafb.o` MMU-build number is
+labelled "not identical" by the plan itself and lines already decide; drop it. (6) The PNG glyph
+matcher is sizeable tooling; have init read `/dev/fb0` and report bits over nfcon instead.
+
+Response: (1) **accepted**: the config step turns `CONSOLE_TRANSLATIONS` and `FB_DEVICE` off,
+leaves `VT_HW_CONSOLE_BINDING` (selected by fbcon) and `selection.c` (part of VT) as the
+measured cost, and reports `defkeymap.o` and the consolemap objects in the `size` split so the
+knobs are decided on numbers. (2) **accepted**: boot to init is timed in frames with and without
+`console=tty0` at 16 MHz (`cpu=16 cache=on`) and on the 8 MHz ST; the added frames are the
+console's cost and go into the item. (3) **accepted** as a listed cost; measured in the Hatari
+profile only if it shows there. (4) **partially**: the 8x8 font is dropped (the medium item adds
+it; 8x16 at 640x400 is TOS's 80x25); "shaped for medium" stays because the maintainer asked for
+it and means not baking 640x400 and 1 bpp into the ops and keeping them a table, which is
+structure, not code. (5) **partially**: lines decide (4351 against a few hundred) and the item
+says so; the 45-second `atafb.o` number is still recorded, for the record of the road not
+taken, under its caveat. (6) **rejected**: the screenshot is what the maintainer asked to see
+and the typed string on it is the VT's echo, which `/dev/fb0` read-back would not test
+differently while adding `FB_DEVICE` for the test's sake; the matcher is some 60 lines of
+Python.
+
+### Future-self in six months
+
+Critique: (1) the framebuffer decision is in two states: "shaped for it" only makes sense for
+the minimal driver, yet the atafb port reads as still live. (2) "Open questions" is stale
+against the sparring section (font, Mega STE run, mouse) and nobody says so. (3) Unexplained
+references: "nugget", "as the ACSI item learned", "the initiative's open question on 4 MB".
+(4) Numbers without a source: "~20 ms", "about 2 KB", "tens of KB", "6 KB", "150-200 lines".
+(5) No owner or decide-by: the `hatari-shortcut` verification gates the test shape; "too slow
+at 8 MHz" has no threshold. (6) "deleted at promotion with a provenance note here" promises text
+that does not exist; the fold-in rationale (why 16 scan lines, why `config_BSP`) is partial.
+
+Response: **accepted, all six.** (1) **Decision: the minimal driver.** The atafb port is dead on
+lines owned (4351 plus a header shim against a few hundred) and on the MMU-only dependencies;
+its object size is recorded for the record only. (2) Status of the open questions, superseding
+the list in the initial thought: font, 8x16 only; colour monitor, mono only, medium is its own
+item; scrolling, `SCROLL_MOVE` with the driver's copyarea, cost measured, threshold below; mouse,
+disabled at init with 0x12 plus 0x1A; Mega STE run, initiative's acceptance run. (3) nugget is
+nugget-linux, the Mac Plus no-MMU Linux this project's build is forked from; `cpu=16 cache=on`
+matters because EmuTOS leaves the Mega STE at 8 MHz, so emulated-time numbers without it are
+8 MHz numbers; the 4 MB open question is the initiative's "does ACSI root + fbcon + MFP fit 4 MB
+with a usable working set", which decides whether the 8 MHz / 4 MB STFM is a full target.
+(4) 20 ms: 30 KB moved as longwords by `move.l (a0)+,(a1)+` at 20 cycles per 4 bytes is 154k
+cycles, 19 ms at 8 MHz; "about 2 KB" and "150-200 lines" are estimates for the driver, replaced
+by `size` and `wc -l` in the item; "tens of KB" is TOS's `_membot` (around 40 KB on TOS 1.04,
+less on EmuTOS); the font is 4 KB for 8x16. (5) The socket screenshot was verified headless
+today (`hatari-shortcut screenshot` wrote a 640x436 RGB PNG into `--screenshot-dir`; the extra
+36 rows are Hatari's status bar, `--statusbar off` or a crop in the matcher). Scroll threshold:
+if `console=tty0` adds more than 5 s of emulated time to the boot to init on the 8 MHz ST,
+scroll performance becomes a follow-up thought; otherwise the number is recorded and nothing
+else happens. (6) The provenance note is the fold-in text in this section: 16 scan lines because
+that is one text row of the 8x16 font, 1280 bytes; `config_BSP` because it is the first C code
+with the handoff's `screen` field in hand, `head.S` knows only `ram_end`.
+
+End-of-round vault check: no hub page proposed; the connection drawn (atafb, EmuTOS VDI,
+MagiC VDI, Hatari's socket) is project-specific and crosses one vault note (PiST).
