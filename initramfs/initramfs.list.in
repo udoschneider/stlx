@@ -5,3 +5,4 @@ nod /dev/console 600 0 0 c 5 1
 dir /proc 755 0 0
 file /init @OUT@/init.bflt 755 0 0
 dir /root 700 0 0
+nod /dev/tty0 600 0 0 c 4 0

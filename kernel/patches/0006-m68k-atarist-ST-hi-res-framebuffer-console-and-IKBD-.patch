@@ -1,0 +1,812 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Thu, 3 Dec 2026 20:05:45 +0000
+Subject: [PATCH] m68k: atarist: ST hi-res framebuffer console and IKBD
+ keyboard
+
+The console the Atari ST initiative asked for: fbcon on the 640x400
+monochrome screen TOS left behind, and the IKBD keyboard as an input
+device, so the kernel's log and a shell's prompt appear on the machine
+itself and keys typed on it arrive at a tty.
+
+atarist_fb (drivers/video/fbdev/atarist_fb.c): a fixed-mode fbdev on the
+32 KB screen the loader hands over, no mode setting, no allocation; it
+registers only when the Shifter is in hi-res. It brings its own 1-bpp
+fillrect, copyarea and imageblit (the fill and copy after atafb_mfb.c):
+fbcon redraws every cell on a scroll unless the driver's copyarea is
+flagged accelerated, and the generic 1-bpp imageblit works four pixels at
+a time, which a 68000 cannot afford. Kept as a mode table so ST medium
+resolution can be added as a second entry. A small static pixmap replaces
+fbcon's 8 KB kmalloc.
+
+atarist_kbd (drivers/input/keyboard/atarist_kbd.c): the ACIA on MFP GPIP 4,
+scancodes to the atakbd keycode table (US positions), mouse and joystick
+switched off at init and their packets skipped if they come anyway. The
+handler drains both ACIAs until the level line is high (the MFP sees edges)
+and only moves bytes into a FIFO; a tasklet feeds the input layer, because
+delivering a key to the VT costs 7 ms at 16 MHz (two kworker wakeups) and
+the ACIA buffers one byte for 1.3 ms. A byte lost to an overrun releases
+every key so none stays down and repeating.
+
+config.c inverts the top text row of the TOS screen as soon as the handoff
+is read: on a real machine that separates "the jump failed" from "the
+kernel died before fbcon took over". asm/atarist.h gains the Shifter and
+ACIA registers. The defconfig gains VT (no console translations), the
+input layer with this keyboard only, FB with this driver, fbcon with legacy
+acceleration, the 8x16 font, and no /dev/fb.
+---
+ arch/m68k/68000/atarist/config.c     |  26 ++-
+ arch/m68k/configs/atarist_defconfig  |  14 +-
+ arch/m68k/include/asm/atarist.h      |  43 ++++
+ drivers/input/keyboard/Kconfig       |   8 +
+ drivers/input/keyboard/Makefile      |   1 +
+ drivers/input/keyboard/atarist_kbd.c | 252 ++++++++++++++++++++++
+ drivers/video/fbdev/Kconfig          |   9 +
+ drivers/video/fbdev/Makefile         |   1 +
+ drivers/video/fbdev/atarist_fb.c     | 302 +++++++++++++++++++++++++++
+ 9 files changed, 653 insertions(+), 3 deletions(-)
+ create mode 100644 drivers/input/keyboard/atarist_kbd.c
+ create mode 100644 drivers/video/fbdev/atarist_fb.c
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index b29918f66..80598d0bb 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -41,6 +41,14 @@
+ static u32 clk_total;
+ static u8 last_timer_count;
+ 
++/*
++ * The tick runs with interrupts off, as legacy_timer_tick() requires, and
++ * costs 4-6 ms at 16 MHz (timekeeping and scheduler arithmetic on a 68000);
++ * every MFP source waits for it, since they all arrive at CPU level 6. The
++ * fbcon item measured it; the keyboard driver copes (one-byte ACIA buffer,
++ * 1.3 ms per byte) by keeping its handler tiny and treating an overrun as a
++ * lost key rather than a stuck one. Making the tick cheaper is its own item.
++ */
+ static irqreturn_t timer_c_handler(int irq, void *dev_id)
+ {
+ 	unsigned long flags;
+@@ -135,10 +143,26 @@ static void __init atarist_handoff_init(char *command, int len)
+ 	if (h->cmdline)
+ 		strscpy(command, (const char *)h->cmdline, len);
+ 
+-	if (h->screen && h->screen < _ramend)
++	if (h->screen && h->screen < _ramend) {
+ 		memblock_reserve(h->screen,
+ 				 min_t(unsigned long, ATARIST_SCREEN_SIZE,
+ 				       _ramend - h->screen));
++		/*
++		 * The first thing the kernel shows on a real machine, where
++		 * nothing else is visible until the framebuffer console takes
++		 * over: invert the top text row of TOS's screen (16 scan lines
++		 * of 80 bytes). One bar and a frozen screen means the jump
++		 * worked and the kernel died before fbcon; no bar means the
++		 * jump failed.
++		 */
++		if (h->screen + 16 * 80 <= _ramend) {
++			u32 *p = (u32 *)h->screen;
++			int i;
++
++			for (i = 0; i < 16 * 80 / 4; i++)
++				p[i] ^= 0xffffffff;
++		}
++	}
+ 
+ #ifdef CONFIG_BLK_DEV_INITRD
+ 	if (h->initrd_start && h->initrd_end > h->initrd_start &&
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+index 254d0d171..026722eed 100644
+--- a/arch/m68k/configs/atarist_defconfig
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -50,9 +50,12 @@ CONFIG_SLUB_TINY=y
+ # CONFIG_VM_EVENT_COUNTERS is not set
+ # CONFIG_FW_LOADER is not set
+ CONFIG_BLK_DEV_ATARI_ACSI=y
+-# CONFIG_INPUT is not set
++CONFIG_INPUT_KEYBOARD=y
++# CONFIG_KEYBOARD_ATKBD is not set
++CONFIG_KEYBOARD_ATARIST=y
++# CONFIG_INPUT_MOUSEDEV is not set
+ # CONFIG_SERIO is not set
+-# CONFIG_VT is not set
++# CONFIG_CONSOLE_TRANSLATIONS is not set
+ # CONFIG_UNIX98_PTYS is not set
+ # CONFIG_LEGACY_PTYS is not set
+ # CONFIG_HW_RANDOM is not set
+@@ -73,5 +76,12 @@ CONFIG_INIT_STACK_NONE=y
+ # CONFIG_HID_SUPPORT is not set
+ # CONFIG_USB_SUPPORT is not set
+ # CONFIG_HWMON is not set
++CONFIG_FB=y
++# CONFIG_FB_DEVICE is not set
++CONFIG_FB_ATARIST=y
++CONFIG_FRAMEBUFFER_CONSOLE=y
++CONFIG_FRAMEBUFFER_CONSOLE_LEGACY_ACCELERATION=y
++CONFIG_FONTS=y
++CONFIG_FONT_8x16=y
+ # CONFIG_NVMEM is not set
+ # CONFIG_DEBUG_KERNEL is not set
+diff --git a/arch/m68k/include/asm/atarist.h b/arch/m68k/include/asm/atarist.h
+index e2dfbc0a0..e30d54f76 100644
+--- a/arch/m68k/include/asm/atarist.h
++++ b/arch/m68k/include/asm/atarist.h
+@@ -117,6 +117,49 @@
+ /* MFP GPIP bit 5, low while the FDC or an ACSI device requests service */
+ #define MFP_GPIP_FDC_IRQ	0x20
+ 
++/*
++ * The Shifter (video): screen base (the low byte exists on the STE and Mega
++ * STE only; on the ST the base is 256-byte aligned), the resolution and the
++ * 16 palette registers. In hi-res (resolution 2, 640x400x1, monochrome
++ * monitor) palette register 0 bit 0 sets the polarity of the whole screen.
++ */
++#define SHIFTER_BASE_HIGH	ST_REG8(0xffff8201)
++#define SHIFTER_BASE_MID	ST_REG8(0xffff8203)
++#define SHIFTER_BASE_LOW	ST_REG8(0xffff820d)	/* STE, Mega STE */
++#define SHIFTER_RESOLUTION	ST_REG8(0xffff8260)
++#define SHIFTER_PALETTE(n)	ST_REG16(0xffff8240 + 2 * (n))
++
++#define SHIFTER_RES_LOW		0	/* 320x200, 16 colours */
++#define SHIFTER_RES_MEDIUM	1	/* 640x200, 4 colours */
++#define SHIFTER_RES_HIGH	2	/* 640x400, monochrome */
++
++/*
++ * The two MC6850 ACIAs: IKBD (keyboard, mouse, joysticks) at 0xfffffc00 and
++ * MIDI at 0xfffffc04, control/status at the even offset, data two bytes on.
++ * Both interrupt on MFP GPIP 4 (channel 6), a level line the MFP samples
++ * for edges, so a handler must serve both until neither requests service.
++ * Bit names follow <asm/atarihw.h>.
++ */
++#define ACIA_IKBD_CTRL		ST_REG8(0xfffffc00)
++#define ACIA_IKBD_DATA		ST_REG8(0xfffffc02)
++#define ACIA_MIDI_CTRL		ST_REG8(0xfffffc04)
++#define ACIA_MIDI_DATA		ST_REG8(0xfffffc06)
++
++#define ACIA_DIV16		0x01
++#define ACIA_DIV64		0x02
++#define ACIA_RESET		0x03
++#define ACIA_D8N1S		(5 << 2)	/* 8 data, no parity, 1 stop */
++#define ACIA_RLTID		(0 << 5)	/* RTS low, transmit interrupt off */
++#define ACIA_RIE		(1 << 7)	/* receive interrupt on */
++
++#define ACIA_RDRF		0x01	/* receive data register full */
++#define ACIA_TDRE		0x02	/* transmit data register empty */
++#define ACIA_OVRN		0x20	/* receiver overrun */
++#define ACIA_IRQ		0x80	/* this ACIA requests service */
++
++/* MFP GPIP bit 4, low while an ACIA requests service */
++#define MFP_GPIP_ACIA_IRQ	0x10
++
+ /* _MCH cookie from the loader handoff, 0 (ST) when there was none */
+ #define ATARIST_MCH_ST		0x00000
+ #define ATARIST_MCH_STE		0x10000
+diff --git a/drivers/input/keyboard/Kconfig b/drivers/input/keyboard/Kconfig
+index d8c64f333..4c1f43f9a 100644
+--- a/drivers/input/keyboard/Kconfig
++++ b/drivers/input/keyboard/Kconfig
+@@ -89,6 +89,14 @@ config KEYBOARD_APPLESPI
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called applespi.
+ 
++config KEYBOARD_ATARIST
++	bool "Atari ST keyboard (no MMU)"
++	depends on ATARI_ST
++	help
++	  The IKBD keyboard of an Atari ST, STE or Mega STE on the 68000 kernel
++	  without an MMU: scancodes from the ACIA on MFP GPIP 4, mouse and
++	  joystick switched off. US key positions; use loadkeys for other layouts.
++
+ config KEYBOARD_ATARI
+ 	tristate "Atari keyboard"
+ 	depends on ATARI
+diff --git a/drivers/input/keyboard/Makefile b/drivers/input/keyboard/Makefile
+index 60bb7baf8..76f886096 100644
+--- a/drivers/input/keyboard/Makefile
++++ b/drivers/input/keyboard/Makefile
+@@ -11,6 +11,7 @@ obj-$(CONFIG_KEYBOARD_ADP5585)		+= adp5585-keys.o
+ obj-$(CONFIG_KEYBOARD_ADP5588)		+= adp5588-keys.o
+ obj-$(CONFIG_KEYBOARD_AMIGA)		+= amikbd.o
+ obj-$(CONFIG_KEYBOARD_APPLESPI)		+= applespi.o
++obj-$(CONFIG_KEYBOARD_ATARIST)		+= atarist_kbd.o
+ obj-$(CONFIG_KEYBOARD_ATARI)		+= atakbd.o
+ obj-$(CONFIG_KEYBOARD_ATKBD)		+= atkbd.o
+ obj-$(CONFIG_KEYBOARD_BCM)		+= bcm-keypad.o
+diff --git a/drivers/input/keyboard/atarist_kbd.c b/drivers/input/keyboard/atarist_kbd.c
+new file mode 100644
+index 000000000..5399e2138
+--- /dev/null
++++ b/drivers/input/keyboard/atarist_kbd.c
+@@ -0,0 +1,252 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Atari ST keyboard for the no-MMU kernel: the IKBD behind the ACIA at
++ * 0xfffffc00, interrupting on MFP GPIP 4 (channel 6).
++ *
++ * The IKBD sends one byte per key: the scancode, bit 7 set on release. It
++ * also sends mouse and joystick packets, and TOS leaves it reporting both;
++ * this driver switches them off at init (IKBD commands 0x12 and 0x1a) and
++ * still skips any packet header that arrives with its payload, so a byte is
++ * never mistaken for a key. The MIDI ACIA shares the interrupt line: both
++ * ACIAs pull GPIP 4 low for as long as they have data, and the MFP sees
++ * edges, so the handler drains both until neither requests service, else a
++ * byte arriving while the handler runs would silence the keyboard for good.
++ *
++ * The interrupt handler only moves bytes into a small FIFO; a tasklet feeds
++ * them to the input layer with interrupts enabled. Delivering a key to the
++ * VT wakes two kworkers, and a wakeup costs this kernel some 60k cycles
++ * (the scheduler's 64-bit arithmetic on a 68000): 7 ms at 16 MHz, during
++ * which the IKBD has long sent the next byte into the ACIA's one-byte
++ * buffer. The ACIA holds one byte and the IKBD sends the next 1.3 ms
++ * later, so any interrupts-off stretch longer than that (the tick is 4-6 ms,
++ * a context switch 1-3 ms) loses a byte if two arrive back to back. Keys
++ * from a person's hand are tens of milliseconds apart, so this costs a key
++ * only on a close rollover; a lost byte then releases every key so none
++ * stays down and repeating. Measured, not assumed; see the fbcon item in
++ * stlx's project/workflow.
++ *
++ * Scancodes are key positions, the same on every ST keyboard; the table is
++ * the one from drivers/input/keyboard/atakbd.c (Michael Schmitz, GPL-2.0),
++ * US layout, so a German keyboard gets its letters from loadkeys. The input
++ * core repeats held keys (EV_REP), the IKBD does not.
++ *
++ * Reference for the protocol: EmuTOS bios/ikbd.c (GPL-2.0) and the Atari
++ * "Intelligent Keyboard (ikbd) Protocol" document.
++ */
++
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/errno.h>
++#include <linux/interrupt.h>
++#include <linux/input.h>
++#include <asm/atarist.h>
++
++#define IKBD_CMD_MOUSE_DISABLE		0x12
++#define IKBD_CMD_JOYSTICK_DISABLE	0x1a
++
++/* IKBD packet headers and the number of bytes that follow each */
++static const u8 ikbd_packet_len[10] = {
++	[0xf6 - 0xf6] = 6,	/* status report */
++	[0xf7 - 0xf6] = 5,	/* absolute mouse position */
++	[0xf8 - 0xf6] = 2,	/* relative mouse, four button states */
++	[0xf9 - 0xf6] = 2,
++	[0xfa - 0xf6] = 2,
++	[0xfb - 0xf6] = 2,
++	[0xfc - 0xf6] = 6,	/* time of day */
++	[0xfd - 0xf6] = 2,	/* both joysticks */
++	[0xfe - 0xf6] = 1,	/* joystick 0 */
++	[0xff - 0xf6] = 1,	/* joystick 1 */
++};
++
++static const unsigned char atarist_keycode[0x73] = {	/* US layout, as atakbd.c */
++	[1] = KEY_ESC, [2] = KEY_1, [3] = KEY_2, [4] = KEY_3, [5] = KEY_4,
++	[6] = KEY_5, [7] = KEY_6, [8] = KEY_7, [9] = KEY_8, [10] = KEY_9,
++	[11] = KEY_0, [12] = KEY_MINUS, [13] = KEY_EQUAL, [14] = KEY_BACKSPACE,
++	[15] = KEY_TAB, [16] = KEY_Q, [17] = KEY_W, [18] = KEY_E, [19] = KEY_R,
++	[20] = KEY_T, [21] = KEY_Y, [22] = KEY_U, [23] = KEY_I, [24] = KEY_O,
++	[25] = KEY_P, [26] = KEY_LEFTBRACE, [27] = KEY_RIGHTBRACE, [28] = KEY_ENTER,
++	[29] = KEY_LEFTCTRL, [30] = KEY_A, [31] = KEY_S, [32] = KEY_D, [33] = KEY_F,
++	[34] = KEY_G, [35] = KEY_H, [36] = KEY_J, [37] = KEY_K, [38] = KEY_L,
++	[39] = KEY_SEMICOLON, [40] = KEY_APOSTROPHE, [41] = KEY_GRAVE,
++	[42] = KEY_LEFTSHIFT, [43] = KEY_BACKSLASH, [44] = KEY_Z, [45] = KEY_X,
++	[46] = KEY_C, [47] = KEY_V, [48] = KEY_B, [49] = KEY_N, [50] = KEY_M,
++	[51] = KEY_COMMA, [52] = KEY_DOT, [53] = KEY_SLASH, [54] = KEY_RIGHTSHIFT,
++	[55] = KEY_KPASTERISK, [56] = KEY_LEFTALT, [57] = KEY_SPACE,
++	[58] = KEY_CAPSLOCK, [59] = KEY_F1, [60] = KEY_F2, [61] = KEY_F3,
++	[62] = KEY_F4, [63] = KEY_F5, [64] = KEY_F6, [65] = KEY_F7, [66] = KEY_F8,
++	[67] = KEY_F9, [68] = KEY_F10, [71] = KEY_HOME, [72] = KEY_UP,
++	[74] = KEY_KPMINUS, [75] = KEY_LEFT, [77] = KEY_RIGHT, [78] = KEY_KPPLUS,
++	[80] = KEY_DOWN, [82] = KEY_INSERT, [83] = KEY_DELETE, [96] = KEY_102ND,
++	[97] = KEY_UNDO, [98] = KEY_HELP, [99] = KEY_KPLEFTPAREN,
++	[100] = KEY_KPRIGHTPAREN, [101] = KEY_KPSLASH, [102] = KEY_KPASTERISK,
++	[103] = KEY_KP7, [104] = KEY_KP8, [105] = KEY_KP9, [106] = KEY_KP4,
++	[107] = KEY_KP5, [108] = KEY_KP6, [109] = KEY_KP1, [110] = KEY_KP2,
++	[111] = KEY_KP3, [112] = KEY_KP0, [113] = KEY_KPDOT, [114] = KEY_KPENTER,
++};
++
++static struct input_dev *atarist_kbd_dev;
++
++/* bytes from the interrupt to the tasklet: one producer, one consumer */
++#define FIFO_SIZE	64
++static u8 ikbd_fifo[FIFO_SIZE];
++static unsigned int fifo_head, fifo_tail;	/* head: written by the irq, tail: by the tasklet */
++static unsigned int ikbd_skip;			/* payload bytes of a packet still to come */
++static unsigned int ikbd_lost;
++
++static void atarist_kbd_byte(u8 byte)
++{
++	unsigned int code;
++
++	if (ikbd_skip) {
++		ikbd_skip--;
++		return;
++	}
++	if (byte >= 0xf6) {
++		ikbd_skip = ikbd_packet_len[byte - 0xf6];
++		return;
++	}
++	code = byte & 0x7f;
++	if (code >= ARRAY_SIZE(atarist_keycode) || !atarist_keycode[code])
++		return;		/* 0x71 is also the IKBD's "reset done" */
++	input_report_key(atarist_kbd_dev, atarist_keycode[code], !(byte & 0x80));
++	input_sync(atarist_kbd_dev);
++}
++
++/* A lost byte may have been a release: let go of every key rather than repeat one. */
++static void atarist_kbd_release_all(void)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(atarist_keycode); i++)
++		if (atarist_keycode[i] && test_bit(atarist_keycode[i], atarist_kbd_dev->key))
++			input_report_key(atarist_kbd_dev, atarist_keycode[i], 0);
++	input_sync(atarist_kbd_dev);
++}
++
++static void atarist_kbd_tasklet(struct tasklet_struct *t)
++{
++	while (READ_ONCE(fifo_head) != fifo_tail) {
++		u8 byte = ikbd_fifo[fifo_tail % FIFO_SIZE];
++
++		fifo_tail++;
++		atarist_kbd_byte(byte);
++	}
++	if (ikbd_lost) {
++		pr_warn_ratelimited("atarist_kbd: %u byte(s) lost to an ACIA overrun, all keys released\n",
++				    ikbd_lost);
++		ikbd_lost = 0;
++		atarist_kbd_release_all();
++	}
++}
++static DECLARE_TASKLET(atarist_kbd_bh, atarist_kbd_tasklet);
++
++static irqreturn_t atarist_kbd_interrupt(int irq, void *dev_id)
++{
++	int guard = 64;
++	bool got = false;
++	u8 ikbd, midi;
++
++	/*
++	 * Serve both ACIAs until neither requests service. Read the data
++	 * register whenever the IKBD ACIA's IRQ bit is set, not only on RDRF:
++	 * after an overrun RDRF is already gone from the status while IRQ and
++	 * the line stay asserted, and a byte left unread there means no new
++	 * edge for the MFP, ever. The MFP sees edges, the ACIAs hold a level.
++	 */
++	while (guard--) {
++		ikbd = ACIA_IKBD_CTRL;
++		midi = ACIA_MIDI_CTRL;
++		if (!((ikbd | midi) & ACIA_IRQ))
++			break;
++		if (midi & ACIA_IRQ)
++			(void)ACIA_MIDI_DATA;		/* nobody listens yet */
++		if (ikbd & ACIA_IRQ) {
++			u8 byte = ACIA_IKBD_DATA;
++
++			if (ikbd & ACIA_OVRN) {
++				ikbd_lost++;		/* one byte is gone; the one in the register is good */
++				ikbd_skip = 0;
++			}
++			if (ikbd & (ACIA_RDRF | ACIA_OVRN)) {
++				if (fifo_head - READ_ONCE(fifo_tail) < FIFO_SIZE) {
++					ikbd_fifo[fifo_head % FIFO_SIZE] = byte;
++					fifo_head++;
++				} else {
++					ikbd_lost++;
++				}
++				got = true;
++			}
++		}
++	}
++	if (got || ikbd_lost)
++		tasklet_schedule(&atarist_kbd_bh);
++	return IRQ_HANDLED;
++}
++
++/* Polled write of a command: 7812.5 baud, so a byte takes about 1.3 ms. */
++static void ikbd_write(u8 byte)
++{
++	int i;
++
++	for (i = 0; i < 100000; i++)
++		if (ACIA_IKBD_CTRL & ACIA_TDRE)
++			break;
++	ACIA_IKBD_DATA = byte;
++}
++
++static int __init atarist_kbd_init(void)
++{
++	struct input_dev *dev;
++	int i, err;
++
++	dev = input_allocate_device();
++	if (!dev)
++		return -ENOMEM;
++	dev->name = "Atari ST keyboard";
++	dev->phys = "atarist/ikbd";
++	dev->id.bustype = BUS_HOST;
++	dev->evbit[0] = BIT_MASK(EV_KEY) | BIT_MASK(EV_REP);
++	dev->keycode = (void *)atarist_keycode;
++	dev->keycodesize = sizeof(atarist_keycode[0]);
++	dev->keycodemax = ARRAY_SIZE(atarist_keycode);
++	for (i = 0; i < ARRAY_SIZE(atarist_keycode); i++)
++		if (atarist_keycode[i])
++			set_bit(atarist_keycode[i], dev->keybit);
++	atarist_kbd_dev = dev;
++
++	/*
++	 * Program the ACIAs the way TOS does (the IKBD one with its receive
++	 * interrupt), reading any pending byte so the line goes high, then
++	 * take the interrupt on the falling edge.
++	 */
++	ACIA_IKBD_CTRL = ACIA_RESET;
++	ACIA_MIDI_CTRL = ACIA_RESET;
++	(void)ACIA_IKBD_DATA;
++	(void)ACIA_MIDI_DATA;
++	ACIA_IKBD_CTRL = ACIA_DIV64 | ACIA_D8N1S | ACIA_RLTID | ACIA_RIE;
++	ACIA_MIDI_CTRL = ACIA_DIV16 | ACIA_D8N1S;
++	MFP_AER &= ~MFP_GPIP_ACIA_IRQ;
++
++	err = request_irq(IRQ_ATARIST_ACIA, atarist_kbd_interrupt, 0,
++			  "ikbd", dev);
++	if (err) {
++		pr_err("atarist_kbd: cannot get the ACIA interrupt: %d\n", err);
++		input_free_device(dev);
++		return err;
++	}
++
++	/* keys only: no mouse packets, no joystick (which also reports mouse buttons) */
++	ikbd_write(IKBD_CMD_MOUSE_DISABLE);
++	ikbd_write(IKBD_CMD_JOYSTICK_DISABLE);
++
++	err = input_register_device(dev);
++	if (err) {
++		free_irq(IRQ_ATARIST_ACIA, dev);
++		input_free_device(dev);
++		return err;
++	}
++	pr_info("atarist_kbd: IKBD keyboard on MFP channel %d, mouse and joystick off\n",
++		MFP_CH_ACIA);
++	return 0;
++}
++device_initcall(atarist_kbd_init);
+diff --git a/drivers/video/fbdev/Kconfig b/drivers/video/fbdev/Kconfig
+index e8cd8cb76..e13042fbe 100644
+--- a/drivers/video/fbdev/Kconfig
++++ b/drivers/video/fbdev/Kconfig
+@@ -256,6 +256,15 @@ config FB_ARC
+ 	  this driver, say Y or M; otherwise say N. You must specify the
+ 	  GPIO IO address to be used for setting control and data.
+ 
++config FB_ATARIST
++	bool "Atari ST hi-res framebuffer (no MMU)"
++	depends on (FB = y) && ATARI_ST
++	help
++	  The 640x400 monochrome screen of an Atari ST, STE or Mega STE on the
++	  68000 kernel without an MMU: fbcon draws into the 32 KB TOS used as
++	  its screen, with the driver's own 1-bpp blitters. Registers only when
++	  the Shifter is in hi-res (monochrome monitor).
++
+ config FB_ATARI
+ 	bool "Atari native chipset support"
+ 	depends on (FB = y) && ATARI
+diff --git a/drivers/video/fbdev/Makefile b/drivers/video/fbdev/Makefile
+index 0b17c8781..97f19db4f 100644
+--- a/drivers/video/fbdev/Makefile
++++ b/drivers/video/fbdev/Makefile
+@@ -54,6 +54,7 @@ obj-$(CONFIG_FB_P9100)            += p9100.o
+ obj-$(CONFIG_FB_TCX)              += tcx.o
+ obj-$(CONFIG_FB_LEO)              += leo.o
+ obj-$(CONFIG_FB_ACORN)            += acornfb.o
++obj-$(CONFIG_FB_ATARIST)          += atarist_fb.o
+ obj-$(CONFIG_FB_ATARI)            += atafb.o c2p_iplan2.o atafb_mfb.o \
+                                      atafb_iplan2p2.o atafb_iplan2p4.o atafb_iplan2p8.o
+ obj-$(CONFIG_FB_MAC)              += macfb.o
+diff --git a/drivers/video/fbdev/atarist_fb.c b/drivers/video/fbdev/atarist_fb.c
+new file mode 100644
+index 000000000..546384ddf
+--- /dev/null
++++ b/drivers/video/fbdev/atarist_fb.c
+@@ -0,0 +1,302 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Atari ST hi-res framebuffer for the no-MMU kernel.
++ *
++ * 640x400 at one bit per pixel in the 32 KB that TOS used as its screen: the
++ * loader hands the base over (docs/boot-handoff.md in stlx), config.c keeps
++ * the allocator away from it, and the Shifter's base registers still point
++ * at it, so this driver sets no mode and allocates nothing; fbcon draws into
++ * the memory the monitor already shows. It registers only when the Shifter
++ * is in hi-res, which means a monochrome monitor. On a colour monitor there
++ * is no console and the log stays on NatFeats until the medium resolution
++ * mode exists: the mode table below has room for it, one entry per Shifter
++ * resolution with its own visual and drawing ops.
++ *
++ * Why own drawing ops rather than the generic cfb_* ones: fbcon redraws the
++ * whole screen on every scroll unless the driver's copyarea is flagged
++ * accelerated (FRAMEBUFFER_CONSOLE_LEGACY_ACCELERATION), and the generic
++ * 1-bpp imageblit works four pixels at a time. Here a scroll is one memmove
++ * and a glyph is sixteen byte stores, which a 68000 can afford. The
++ * byte-aligned paths cover everything fbcon does with an 8-pixel-wide font;
++ * the bit-exact slow paths keep any other request correct.
++ *
++ * Polarity: fbcon draws text in colour 1 on colour 0. The visual is
++ * FB_VISUAL_MONO10 and palette register 0 keeps TOS's setting, under which
++ * a set bit is black: black text on a white screen, as TOS shows it.
++ * (atafb_mfb.c, GPL-2.0, Geert Uytterhoeven 1997, is the model for the
++ * fill and copy paths.)
++ */
++
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/errno.h>
++#include <linux/string.h>
++#include <linux/fb.h>
++#include <asm/atarist.h>
++
++#define ST_HIRES_WIDTH		640
++#define ST_HIRES_HEIGHT		400
++#define ST_HIRES_LINE		(ST_HIRES_WIDTH / 8)
++#define ST_HIRES_BYTES		(ST_HIRES_LINE * ST_HIRES_HEIGHT)
++
++/* fbcon blits at most one text row of glyphs at a time: 80 cells of 16 bytes */
++#define PIXMAP_SIZE		(ST_HIRES_LINE * 16)
++static u8 atarist_fb_pixmap[PIXMAP_SIZE];
++
++struct atarist_fb_mode {
++	u8 resolution;			/* SHIFTER_RES_* */
++	const struct fb_var_screeninfo *var;
++	const struct fb_fix_screeninfo *fix;
++	const struct fb_ops *ops;
++};
++
++static const struct fb_var_screeninfo hires_var = {
++	.xres		= ST_HIRES_WIDTH,
++	.yres		= ST_HIRES_HEIGHT,
++	.xres_virtual	= ST_HIRES_WIDTH,
++	.yres_virtual	= ST_HIRES_HEIGHT,
++	.bits_per_pixel	= 1,
++	.red		= { 0, 1, 0 },
++	.green		= { 0, 1, 0 },
++	.blue		= { 0, 1, 0 },
++	.activate	= FB_ACTIVATE_NOW,
++	.height		= -1,
++	.width		= -1,
++	.vmode		= FB_VMODE_NONINTERLACED,
++};
++
++static const struct fb_fix_screeninfo hires_fix = {
++	.id		= "Atari ST hi-res",
++	.type		= FB_TYPE_PACKED_PIXELS,
++	.visual		= FB_VISUAL_MONO10,
++	.line_length	= ST_HIRES_LINE,
++	.smem_len	= ST_HIRES_BYTES,
++	.accel		= FB_ACCEL_NONE,
++};
++
++/*
++ * One bit per pixel, byte-aligned fast paths. (sx, dx, width) in pixels;
++ * fbcon only ever asks for multiples of 8 with an 8-pixel-wide font.
++ */
++
++static void mono_fillrect(struct fb_info *info, const struct fb_fillrect *rect)
++{
++	u8 *dst = info->screen_base + rect->dy * ST_HIRES_LINE;
++	u32 rows = rect->height;
++	u8 value = rect->color ? 0xff : 0;
++	u32 x, w;
++
++	if (!(rect->dx & 7) && !(rect->width & 7)) {
++		dst += rect->dx >> 3;
++		w = rect->width >> 3;
++		if (w == ST_HIRES_LINE) {
++			memset(dst, value, w * rows);
++			return;
++		}
++		for (; rows--; dst += ST_HIRES_LINE)
++			memset(dst, value, w);
++		return;
++	}
++	for (; rows--; dst += ST_HIRES_LINE)
++		for (x = rect->dx, w = rect->width; w--; x++) {
++			if (rect->color)
++				dst[x >> 3] |= 0x80 >> (x & 7);
++			else
++				dst[x >> 3] &= ~(0x80 >> (x & 7));
++		}
++}
++
++static void mono_copyarea(struct fb_info *info, const struct fb_copyarea *area)
++{
++	u8 *base = info->screen_base;
++	u32 rows = area->height;
++	u8 *src, *dst;
++	u32 w, x;
++
++	if (!(area->sx & 7) && !(area->dx & 7) && !(area->width & 7)) {
++		w = area->width >> 3;
++		src = base + area->sy * ST_HIRES_LINE + (area->sx >> 3);
++		dst = base + area->dy * ST_HIRES_LINE + (area->dx >> 3);
++		if (w == ST_HIRES_LINE) {
++			/* a scroll: whole rows, one move */
++			memmove(dst, src, w * rows);
++		} else if (area->dy <= area->sy) {
++			for (; rows--; src += ST_HIRES_LINE, dst += ST_HIRES_LINE)
++				memmove(dst, src, w);
++		} else {
++			src += (rows - 1) * ST_HIRES_LINE;
++			dst += (rows - 1) * ST_HIRES_LINE;
++			for (; rows--; src -= ST_HIRES_LINE, dst -= ST_HIRES_LINE)
++				memmove(dst, src, w);
++		}
++		return;
++	}
++	/* bit by bit, in the order that keeps an overlap intact */
++	if (area->dy < area->sy || (area->dy == area->sy && area->dx <= area->sx)) {
++		for (x = 0; x < rows; x++) {
++			src = base + (area->sy + x) * ST_HIRES_LINE;
++			dst = base + (area->dy + x) * ST_HIRES_LINE;
++			for (w = 0; w < area->width; w++) {
++				u32 s = area->sx + w, d = area->dx + w;
++
++				if (src[s >> 3] & (0x80 >> (s & 7)))
++					dst[d >> 3] |= 0x80 >> (d & 7);
++				else
++					dst[d >> 3] &= ~(0x80 >> (d & 7));
++			}
++		}
++	} else {
++		for (x = rows; x--;) {
++			src = base + (area->sy + x) * ST_HIRES_LINE;
++			dst = base + (area->dy + x) * ST_HIRES_LINE;
++			for (w = area->width; w--;) {
++				u32 s = area->sx + w, d = area->dx + w;
++
++				if (src[s >> 3] & (0x80 >> (s & 7)))
++					dst[d >> 3] |= 0x80 >> (d & 7);
++				else
++					dst[d >> 3] &= ~(0x80 >> (d & 7));
++			}
++		}
++	}
++}
++
++/* Glyphs: a depth-1 image, rows of (width + 7) / 8 bytes, 1 = foreground. */
++static void mono_imageblit(struct fb_info *info, const struct fb_image *image)
++{
++	u8 *dst = info->screen_base + image->dy * ST_HIRES_LINE;
++	const u8 *src = image->data;
++	u32 pitch = (image->width + 7) >> 3;
++	u32 rows = image->height;
++	u32 w, x;
++	int fg, bg;
++
++	if (image->depth != 1)
++		return;		/* no colour images on a monochrome screen */
++	fg = image->fg_color & 1;
++	bg = image->bg_color & 1;
++
++	if (!(image->dx & 7) && !(image->width & 7)) {
++		dst += image->dx >> 3;
++		w = image->width >> 3;
++		for (; rows--; src += pitch, dst += ST_HIRES_LINE) {
++			if (fg && !bg) {
++				memcpy(dst, src, w);
++			} else if (!fg && bg) {
++				for (x = 0; x < w; x++)
++					dst[x] = ~src[x];
++			} else {
++				memset(dst, fg ? 0xff : 0, w);
++			}
++		}
++		return;
++	}
++	for (; rows--; src += pitch, dst += ST_HIRES_LINE)
++		for (x = 0; x < image->width; x++) {
++			int bit = (src[x >> 3] >> (7 - (x & 7))) & 1 ? fg : bg;
++			u32 d = image->dx + x;
++
++			if (bit)
++				dst[d >> 3] |= 0x80 >> (d & 7);
++			else
++				dst[d >> 3] &= ~(0x80 >> (d & 7));
++		}
++}
++
++/* The one mode is the mode: anything else asked for becomes it. */
++static int atarist_fb_check_var(struct fb_var_screeninfo *var, struct fb_info *info)
++{
++	u32 activate = var->activate;
++
++	*var = info->var;
++	var->activate = activate;
++	return 0;
++}
++
++static int atarist_fb_setcolreg(unsigned regno, unsigned red, unsigned green,
++				unsigned blue, unsigned transp, struct fb_info *info)
++{
++	/* two colours, fixed by the monitor; the palette stays TOS's */
++	return regno < 2 ? 0 : 1;
++}
++
++static const struct fb_ops hires_ops = {
++	.owner		= THIS_MODULE,
++	.fb_check_var	= atarist_fb_check_var,
++	.fb_setcolreg	= atarist_fb_setcolreg,
++	.fb_fillrect	= mono_fillrect,
++	.fb_copyarea	= mono_copyarea,
++	.fb_imageblit	= mono_imageblit,
++};
++
++static const struct atarist_fb_mode atarist_fb_modes[] = {
++	{ SHIFTER_RES_HIGH, &hires_var, &hires_fix, &hires_ops },
++	/* SHIFTER_RES_MEDIUM: 640x200x2, interleaved planes, its own ops; later */
++};
++
++static unsigned long atarist_fb_screen_base(void)
++{
++	unsigned long base = (SHIFTER_BASE_HIGH << 16) | (SHIFTER_BASE_MID << 8);
++
++	if (atarist_machine != ATARIST_MCH_ST)
++		base |= SHIFTER_BASE_LOW;
++	return base;
++}
++
++static int __init atarist_fb_init(void)
++{
++	const struct atarist_fb_mode *mode = NULL;
++	struct fb_info *info;
++	unsigned long base;
++	u8 res;
++	int i, err;
++
++	if (fb_get_options("atarist_fb", NULL))
++		return -ENODEV;
++
++	res = SHIFTER_RESOLUTION & 3;
++	for (i = 0; i < ARRAY_SIZE(atarist_fb_modes); i++)
++		if (atarist_fb_modes[i].resolution == res)
++			mode = &atarist_fb_modes[i];
++	if (!mode) {
++		pr_info("atarist_fb: Shifter resolution %u is not supported, no console on the screen\n",
++			res);
++		return -ENODEV;
++	}
++
++	base = atarist_fb_screen_base();
++	if (!base || base + mode->fix->smem_len > _ramend) {
++		pr_err("atarist_fb: screen base 0x%lx is not in RAM\n", base);
++		return -ENODEV;
++	}
++
++	info = framebuffer_alloc(0, NULL);
++	if (!info)
++		return -ENOMEM;
++	info->var = *mode->var;
++	info->fix = *mode->fix;
++	info->fix.smem_start = base;
++	info->fbops = mode->ops;
++	info->screen_base = (char *)base;
++	info->screen_size = mode->fix->smem_len;
++	info->flags = FBINFO_HWACCEL_COPYAREA | FBINFO_HWACCEL_FILLRECT |
++		      FBINFO_READS_FAST;
++	info->pixmap.addr = atarist_fb_pixmap;
++	info->pixmap.size = PIXMAP_SIZE;
++	info->pixmap.buf_align = 1;
++	info->pixmap.scan_align = 1;
++	info->pixmap.access_align = 8;
++	info->pixmap.flags = FB_PIXMAP_SYSTEM;
++
++	err = register_framebuffer(info);
++	if (err) {
++		pr_err("atarist_fb: cannot register: %d\n", err);
++		framebuffer_release(info);
++		return err;
++	}
++	pr_info("atarist_fb: %s, %ux%u, screen at 0x%lx, palette 0 = 0x%03x\n",
++		info->fix.id, info->var.xres, info->var.yres, base,
++		SHIFTER_PALETTE(0) & 0xfff);
++	return 0;
++}
++device_initcall(atarist_fb_init);
