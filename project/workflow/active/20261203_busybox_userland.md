@@ -11,6 +11,7 @@ depends_on: [fbcon_st_console, acsi_host_driver]
 | ------- | ---------- |
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
+| Active  | 2026-12-03 |
 
 ## 2026-12-03: Seeded at the fbcon item's promotion
 
@@ -319,6 +320,20 @@ time numbers into this item and a dated section in the initiative closing its RA
 root decision by the written rule, and the initiative / installer rewording only if XIP wins;
 (6) `tools/shell-test.sh` wiring the checks with distinct exit codes. Commit as you go; export the
 kernel patches with each kernel change (none is expected).
+
+## 2026-12-03: Promoted to active
+
+Acceptance criteria and out-of-scope list reaffirmed unchanged by the maintainer at activation
+(two questions, both answered "accurate"). Starting point: the console kernel of patch 0006
+(`vmlinux.bin` 1302 KB, `MemAvailable` 1440 KB with the ACSI root mounted and `rootinit`
+running, `atarist_defconfig` as listed in the initiative), booted through `LINUX.TTP` by
+`tools/hatari-ttp-boot.sh`, which already takes `-I image -i cpio` and expects `INITRD.CPI` in the
+image; the BusyBox 1.36.1 tarball is in `build/busybox-src/` with its checksum verified; the
+kernel build left `usr/gen_init_cpio` for the device nodes of the cpio; the toolchain's `flthdr`
+is proven on `rootinit` (no `Load-to-Ram`). Work follows the plan in the promotion section: the
+decisions restated with numbers, the build script and fragment with the ext2 paper gate, the
+root staging, the shell on a screenshot at 16 and 8 MHz, the footprint and timing numbers into
+this item and the initiative, and `tools/shell-test.sh`.
 
 ## Acceptance criteria
 
