@@ -347,3 +347,22 @@ the Mega STE at 8 MHz, so emulated-time numbers need the loader's `cpu=16 cache=
 flushes the Mega STE cache on every ACSI DMA, a hint for the still-open real-hardware question.
 Real-hardware verification of the ACSI root is listed above for the Mega STE acceptance run.
 
+
+## 2026-12-03: fbcon item promoted; console scope revised
+
+`backlog/20261203_fbcon_st_console.md` carries decision 4 (the fifth code item; the first three
+are completed, `tos_installer` waits). Decided in its sparring, recorded here because they touch
+this initiative:
+
+- **Colour modes** were "later if ever" and out of scope. Revised: the first console is ST hi-res
+  mono only, but ST medium resolution (640x200, 4 colours) becomes its own follow-up item,
+  `thoughts/20261203_st_medium_res_console.md`, because the "8 MHz stock ST boots" criterion is
+  mono-only in practice and the STF audience sits on colour monitors. The console driver is shaped
+  for it. Low resolution stays out.
+- **BusyBox** is its own item, `thoughts/20261203_busybox_userland.md`; the "BusyBox shell on the
+  fbcon" criterion is met by the console item plus that one. The 4 MB open question gets the
+  kernel-side numbers from the console item and the shell's resident size from the BusyBox item;
+  a decision on the 8 MHz / 4 MB STFM is proposed only when the numbers settle it.
+- **Keymap**: the kernel's US default; the German layout is `loadkeys` from user space (BusyBox).
+- `thoughts/20261203_screen_marker_on_real_hardware.md` (pruned) was folded into the console item (the
+  early bar in `config_BSP`) and deleted.

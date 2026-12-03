@@ -1,11 +1,8 @@
 ---
 type: code
+priority: Must Have
 band: mvp
 depends_on: [first_boot_hatari_natfeats, ttp_kernel_loader, acsi_host_driver]
-summary: |
-  The fbcon milestone: kernel text on the ST hi-res screen the loader hands over and IKBD keys
-  arriving at init through a VT, Hatari-verified. Sparred: minimal fbdev with its own 1-bpp
-  blitters (not atafb), ~150-line ACIA input driver, BusyBox and ST medium as own items.
 ---
 
 # ST hi-res framebuffer console and IKBD keyboard
@@ -13,6 +10,7 @@ summary: |
 | Stage   | Date       |
 | ------- | ---------- |
 | Thought | 2026-12-03 |
+| Backlog | 2026-12-03 |
 
 ## 2026-12-03: Initial thought, from the initiative's decision 4
 
@@ -110,7 +108,7 @@ build, to be confirmed by the BusyBox item.
 
 ### Also to settle: the screen marker thought
 
-`thoughts/20261203_screen_marker_on_real_hardware.md` wants bars inverted into the reserved
+`thoughts/20261203_screen_marker_on_real_hardware.md` (pruned) wants bars inverted into the reserved
 screen page from `config_BSP`, from a `late_initcall` and from init, as the real machine's
 "how far did it get". With fbcon the second and third bars are superseded (the console shows
 the log from its takeover on), but the first one keeps a purpose fbcon cannot serve: a death
@@ -157,7 +155,7 @@ Proposal: fold the early bar into this item and delete the thought with a proven
   `completed/20261203_ttp_kernel_loader.md` (screen base in the handoff),
   `completed/20261203_acsi_host_driver.md` (measure-first decision table, footprint table,
   measurement notes), `docs/boot-handoff.md`.
-- `thoughts/20261203_screen_marker_on_real_hardware.md` (overlap, see above),
+- `thoughts/20261203_screen_marker_on_real_hardware.md` (pruned) (overlap, see above),
   `thoughts/20261203_block_layer_slab_footprint.md` (why slab is reported apart).
 - Kernel (GPLv2, may be adapted): `drivers/video/fbdev/atafb.c`, `atafb_mfb.c`,
   `arch/m68k/atari/atakeyb.c`, `drivers/input/keyboard/atakbd.c`, `drivers/video/fbdev/core/`,
@@ -224,7 +222,7 @@ Four Socratic questions, four adversarial challenges, maintainer's answers recor
    the reserved screen after reading the handoff (1280 bytes, one line), which on the real
    machine separates "jump failed" from "died before fbcon took over" and in Hatari is the first
    non-blank thing the screenshot check is tested against. Bars two and three are superseded by
-   fbcon replaying the log buffer at takeover. `thoughts/20261203_screen_marker_on_real_hardware.md`
+   fbcon replaying the log buffer at takeover. `thoughts/20261203_screen_marker_on_real_hardware.md` (pruned)
    is fully harvested and is deleted at promotion with a provenance note here.
 
 **Raised by the maintainer, answered.**
@@ -353,3 +351,72 @@ with the handoff's `screen` field in hand, `head.S` knows only `ram_end`.
 
 End-of-round vault check: no hub page proposed; the connection drawn (atafb, EmuTOS VDI,
 MagiC VDI, Hatari's socket) is project-specific and crosses one vault note (PiST).
+
+## 2026-12-03: Promoted to backlog
+
+Promoted as `type: code`, Must Have, `band: mvp` after the Socratic and adversarial rounds and
+the three-stance review above; the maintainer confirmed the criteria and exclusions below as
+written. Re-sweep with implementation tokens (ACIA, GPIP, copyarea, imageblit, defkeymap, pixmap,
+tty0, control socket) found nothing beyond the ACSI item's GPIP 5 handling and
+`thoughts/20261203_acsi_interrupt_wait.md`, which share the MFP interrupt pattern the keyboard
+handler uses (edge-triggered MFP over a level line: loop until the source is quiet).
+
+Done at this promotion:
+
+- `thoughts/20261203_screen_marker_on_real_hardware.md` (pruned) deleted as fully harvested (the early bar
+  is this item's step 0, bars two and three are superseded by fbcon; rationale in the stance
+  review section above). Its origin is `completed/20261203_ttp_kernel_loader.md`, spawn-outs.
+- `thoughts/20261203_busybox_userland.md` seeded: the shell is its own item, depends on this one.
+- `thoughts/20261203_st_medium_res_console.md` seeded: ST medium resolution text console on a
+  colour monitor, once mono works; this item's driver is shaped for it.
+- The initiative gets a dated section: the colour-mode scope revision, BusyBox and medium
+  resolution as items, and the pointer to this item for the 4 MB open question.
+
+Work plan, in order, after activation: (1) the config step: `VT`, `VT_CONSOLE`, `FB_CORE` /
+`FB`, `FRAMEBUFFER_CONSOLE` with `LEGACY_ACCELERATION`, `FONT_8x16`, `INPUT` + `INPUT_KEYBOARD`,
+`CONSOLE_TRANSLATIONS` and `FB_DEVICE` off, measured as config deltas; `atafb.o` built under
+`atari_defconfig` in a scratch directory for the record; (2) the early bar in `config_BSP` and the
+screenshot matcher tested against it; (3) the fbdev driver (`drivers/video/fbdev/atarist_fb.c`
+or under the platform directory): Shifter base and resolution registers, palette 0 written, 1-bpp
+fillrect / copyarea adapted from `atafb_mfb.c` plus a byte-aligned glyph imageblit, static pixmap,
+`FBINFO_HWACCEL_COPYAREA | FBINFO_READS_FAST`, registers only in hi-res; `console=tty0` in the
+boot scripts; prompt and typed text on the screenshot; (4) the IKBD input driver on
+`IRQ_ATARIST_ACIA`: ACIA registers into `asm/atarist.h`, 0x12 and 0x1A at init, loop on both
+ACIAs, atakbd's keycode table, `EV_REP`; the test init reading `/dev/tty0`; keys over the control
+socket; (5) footprint, `size` split, boot-to-init frames with and without `tty0` at 16 and 8 MHz,
+into this item and the initiative; (6) `tools/fbcon-test.sh` (name free) wiring the whole check.
+Commit as you go; export the kernel patches with each kernel change.
+
+## Acceptance criteria
+
+- In headless Hatari (Mega STE, `cpu=16 cache=on`, 4 MB, mono) booted through `LINUX.TTP` with
+  `console=tty0 console=nfcon`, a screenshot triggered over the control socket after init's
+  prompt appears in the NatFeats log shows that prompt line and a string typed through the
+  control socket, verified by matching the kernel's own 8x16 font glyphs in the PNG (no OCR).
+  The same check fails on a run without `console=tty0`.
+- Keys injected as IKBD scancodes arrive at init as characters read from `/dev/tty0` and are
+  echoed to the NatFeats log; a mouse button event injected after boot produces no character.
+  Both also pass on the stock ST configuration (`-m st -c 8`).
+- A kernel booted without `console=tty0` shows the inverted 16-line bar at the top of the TOS
+  screen on its screenshot (the early marker from `config_BSP`).
+- Footprint reported in this item and in the initiative's open question as the first boot and
+  the ACSI item did (image, resident, Slab, free before init, `MemFree` / `MemAvailable` in init
+  with the ACSI root mounted), plus the vt / fbcon / font / fb-core / input / driver split from
+  `size`, plus boot-to-init frames with and without `console=tty0` at 16 and 8 MHz; the 4 MB
+  decision is proposed only if those numbers alone settle it, otherwise explicitly deferred to
+  the BusyBox item. The driver decisions (minimal fbdev, ACIA input driver) are recorded with
+  image bytes and lines owned, the `atafb.o` number under its MMU-build caveat.
+- One script in `tools/` runs the three checks above with distinct exit codes, failing on a
+  blank or TOS-only screen, a missing echo, or a stray character from the mouse event.
+
+## Out of scope
+
+- ST medium and low resolution, colour monitors: `thoughts/20261203_st_medium_res_console.md`
+  (the driver is shaped for it, nothing more).
+- BusyBox or any shell: `thoughts/20261203_busybox_userland.md`. German keymap (`loadkeys`).
+- Mouse and joystick as input devices (switched off at init).
+- Scroll performance beyond measuring it; a follow-up thought only if `console=tty0` adds more
+  than 5 s of emulated time to the boot to init on the 8 MHz ST.
+- The real Mega STE run: the initiative's acceptance run
+  (`backlog/20261203_atari_st_nommu_linux.md`, open questions).
+- `/dev/fb0` (`FB_DEVICE`), sysfs, the MFP serial console.
