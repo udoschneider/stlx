@@ -293,7 +293,9 @@ Decisions this promotion fixes that the reviews found unrecorded:
 
 - 2026-12-03, decide after first boot: does ACSI root + fbcon + MFP fit 4 MB with a usable working
   set? Measured by the first boot item. Determines whether the 8 MHz / 4 MB STFM is a full target.
-- 2026-12-03, decide in the ACSI item: ext2 or FAT for the root.
+- 2026-12-03, decide in the ACSI item: ext2 or FAT for the root. **Resolved 2026-12-03: ext2**
+  (`active/20261203_acsi_host_driver.md`, "Decisions"): 16 KB smaller than FAT with its NLS
+  tables, no codepage question, permissions and device nodes, `mke2fs -d` builds the image.
 - 2026-12-03, decide at the Mega STE acceptance run: cache flush / DMA snooping behaviour on the
   Mega STE (write-through cache, DMA not snooped, unverified).
 - 2026-12-03, verify at the Mega STE acceptance run: the ACSI root partition from
@@ -330,3 +332,18 @@ system variables), `phystop` and the command line handed over in a block pointed
 ST, STE and Mega STE: the loader's `cpu=`/`cache=` options set $FFFF8E21, not the kernel. The
 Mega STE cache flush question stays open for the real-hardware run. Next items: the ACSI host
 driver (`active/20261203_acsi_host_driver.md`) and the fbcon milestone.
+
+## 2026-12-03: ACSI root works, the disk's footprint measured
+
+`active/20261203_acsi_host_driver.md`: a polled bio-based ACSI driver (2.8 KB), the Atari
+partition parser and ext2 mount a root partition from a Hatari `--acsi` image; a file written
+survives the reboot; a 1 MB sequential read runs at 396 KB/s on the Mega STE at 16 MHz with
+cache (226 KB/s at 8 MHz), and that number is CPU time in the block and page-cache path, not the
+bus (the 16 ACSI commands take 16 ms). Second data point for the first open question: the disk
+costs **189 KB of image** (`vmlinux.bin` 1143 KB) and **356 KB of slab at boot** (576 KB against
+220 KB); free before init is 2204 KB (was 2740), `MemAvailable` with the root mounted and a libc
+program running 1640 KB. fbcon + atafb still come on top. Two measurement notes: EmuTOS leaves
+the Mega STE at 8 MHz, so emulated-time numbers need the loader's `cpu=16 cache=on`; and Hatari
+flushes the Mega STE cache on every ACSI DMA, a hint for the still-open real-hardware question.
+Real-hardware verification of the ACSI root is listed above for the Mega STE acceptance run.
+

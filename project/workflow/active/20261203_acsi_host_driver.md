@@ -77,6 +77,125 @@ throughput; (5) footprint numbers into this file and the initiative's open quest
 first boot reported them; (6) the boot script fails when root does not mount. Kernel patches
 exported with each kernel change.
 
+## 2026-12-03: Decisions: bio-based block driver, ext2 root
+
+Measured before writing a line of driver code, by building `atarist_defconfig` plus the options
+in question (43 s a build; baseline `vmlinux.bin` 976,676 bytes):
+
+| Configuration | `vmlinux.bin` | Delta |
+| --- | --- | --- |
+| block layer + Atari partition parser + ext2 | 1,143,780 | +167 KB over the baseline |
+| the same with MS-DOS FAT + NLS cp437 + iso8859-1 instead of ext2 | 1,160,340 | +16 KB over the row above |
+| block layer + Atari partitions + ext2 + SCSI core + `sd` (no host driver yet) | 1,258,924 | +112 KB over the first row |
+
+**Plain block driver, bio-based** (`drivers/block/atari_acsi.c`, 2,829 bytes of text): the SCSI
+core plus `sd` cost 112 KB before a host driver exists, for a bus that only ever carries disks,
+and a bio-based driver needs no request queue at all: `submit_bio` walks the bio's segments and
+runs each as one polled READ(6)/WRITE(6) of up to 255 sectors. **ext2 for the root**: 16 KB
+smaller than FAT, which also drags in NLS and a codepage decision, and ext2 gives permissions,
+device nodes and an unattended `mke2fs -d` population of the image from a directory, without root
+privileges on the host. Both choices are the "least code that mounts first" rule the initiative
+set; the table is the reason in numbers.
+
+**Polled, and why the lock is one mutex.** The interrupt line (MFP GPIP 5) is the byte handshake
+of the command phase and the completion signal of the data phase, so an interrupt handler would
+be switched on and off around every byte. MagiC's `wait_ACSI` (`kernel/bios/atari/modules/fdc.s`
+in the GPLv3 sources, read for the design, nothing copied) does exactly the driver's busy wait on
+GPIP bit 5 against the 200 Hz tick whenever it cannot sleep, and in preemptive mode checks GPIP
+first, arms MFP channel 7 and sleeps on it; one `dma_sem` plus `flock` covers FDC and ACSI
+together, as `stdma.c` does on the MMU Ataris. The driver's single `acsi_lock` is that lock; the
+interrupt-driven data phase is `thoughts/20261203_acsi_interrupt_wait.md`.
+
+**Command sequence** from EmuTOS `bios/acsi.c` (GPLv2): DMA address and sector count first, FIFO
+cleared by toggling the direction bit with the sector count register selected, A1 low on the
+first command byte (target in its top three bits), 0x1f marker for opcodes above 0x1e (READ
+CAPACITY), the last byte written with DMA enabled, status from the data register. EmuTOS's STE /
+Mega STE workaround (two word writes instead of one long write of data and mode, C025913-38 DMA
+chip corruption) is in, selected by the `_MCH` cookie the loader hands over, which `config.c` now
+keeps in `atarist_machine`. Hatari's `hdc.c` was read to confirm what the emulator expects: it
+starts a new command when A1 is low, raises the interrupt after every accepted byte and 1000
+cycles after a transfer, and transfers when the mode write enables DMA.
+
+**Device naming**: `/dev/acsi<target>` and `/dev/acsi<t>p<n>` on major 28 (the old ACSI major),
+so the kernel's `root=` name lookup and a `mknod` from user space agree without devtmpfs.
+
+## 2026-12-03: Results
+
+Verified with `tools/acsi-root-test.sh` on the kernel of patch 0005 (`build/linux` commit
+`111d5b7`) and repo commit `d7489b9`:
+
+| Run | Result |
+| --- | --- |
+| Mega STE 16 MHz, cache on (`-o "cpu=16 cache=on"`), boot 1 | `acsi0: target 0, Hatari EmulatedHarddisk, 16384 KB`, ` acsi0: AHDI p1 p2`, `VFS: Mounted root (ext2 filesystem) on device 28:2`, `marker written`, 1 MB read in 2581 ms: **396 KB/s** |
+| same image, boot 2 | `marker found: written by stlx rootinit on the first boot`, 1 MB in 2604 ms: 393 KB/s; no "unchecked fs" warning because rootinit remounts read-only before power-off |
+| Mega STE as EmuTOS leaves it (8 MHz, no cache), two boots | marker written then found; 4515 / 4525 ms: 226 KB/s |
+| stock ST 8 MHz (`-m st -c 8`, 32-bit register access path), two boots | marker written then found; 4532 / 4525 ms: 225 KB/s |
+| failure paths | missing `/root` in the initramfs: exit 3 (panic); `-R` without a root line: exit 6; `-e` text absent: exit 7 |
+
+**Where the time goes.** Hatari's `--trace scsi_cmd` shows 16 commands for the 1 MB (255 + 1
+sectors per 128 KB readahead window), a timed build put each at about 0.9 ms, so the driver is
+16 ms of it; `/proc/stat` around the read shows the rest as system time, none idle: the page
+cache, bio and copy path costs about 34 CPU cycles per byte on this kernel.
+`thoughts/20261203_block_read_path_cpu_cost.md` has the profile to run. The first-boot item's
+"4-7 s of emulated 16 MHz time" was most likely measured at 8 MHz too: EmuTOS leaves the Mega STE
+at 8 MHz, and only the loader's `cpu=16 cache=on` switches it.
+
+**Footprint on the Mega STE 4 MB configuration** (`atarist_defconfig` with block layer, Atari
+partitions, ACSI driver, ext2; first-boot numbers in brackets, from `completed/20261203_first_boot_hatari_natfeats.md`):
+
+| Measure | Value |
+| --- | --- |
+| `vmlinux.bin` (text + data) | 1,169,796 bytes, 1143 KB (976,676, 954 KB): **+189 KB** |
+| `size vmlinux` | text 974,922, data 187,950, bss 30,253 (804,524 / 168,096 / 27,469) |
+| of which the driver (`atari_acsi.o`) | text 2,829, bss 1,033 |
+| block layer / partition parsers / ext2 objects | text 127,467 / 5,559 / 36,864 |
+| resident after load, with bss | 1173 KB (982 KB); init sections 68 KB (64 KB) |
+| RAM seen by the kernel (`MemTotal`) | 2876 KB (3064 KB) |
+| free before `/init` (`late_initcall_sync`) | 2204 KB (2740 KB) |
+| `Slab` | 576 KB (220 KB): **+356 KB**, see `thoughts/20261203_block_layer_slab_footprint.md` |
+| page cache after mounting the root (`Cached` + `Buffers`) | 108 KB |
+| `MemFree` in rootinit (78 KB program plus its 64 KB buffer) | 1952 KB; `MemAvailable` 1640 KB |
+
+So the disk costs about 190 KB of image and about 360 KB of boot-time slab; 2.2 MB stay free
+before init, 1.6 MB available with the root mounted and a libc program running. Written into
+the initiative's open question.
+
+**Found on the way, now recorded:**
+
+1. *`root=` needs `/root` in the initramfs.* The kernel mounts the root device on `/root` and
+   pivots; the hand-written `initramfs.list.in` had no such directory and the mount failed with
+   `error -2` while the device and partitions were all listed. Lesson: `project/lessons.md`
+   § "A custom initramfs list needs /root".
+2. *`udelay(20)` is six loop iterations here.* The 68000 `__const_udelay` shifts
+   `loops_per_jiffy` (6304 at HZ=50) right by 11; the driver counts register reads instead.
+   Lesson: `project/lessons.md` § "Do not time hardware with udelay()".
+3. *libgcc's division helpers must be linked in together.* `relocation truncated to fit:
+   R_68K_PC16` out of `lb1sf68.S` when uClibc pulls them from the archive one by one;
+   nugget-linux's `-Wl,-u,...` list in `tools/userbuild.sh` fixes it. Lesson: `project/lessons.md`
+   § "Link 68000 user programs with libgcc's division helpers pulled in together".
+4. *`atari-hd-image` writes a DOS MBR*, which TOS reads but the kernel's Atari parser does not;
+   `tools/mkacsi-image.sh` writes the AHDI root sector itself and keeps the FAT16 recipe.
+5. *A present initramfs `/init` wins over `root=`*, so the root boot passes `rdinit=/none`; the
+   kernel logs that it ignored it and mounts the partition. Documented in the boot script and README.
+6. Hatari flushes the Mega STE's external cache on every ACSI DMA transfer (`hdc.c`,
+   `MegaSTE_Cache_Flush`), which suggests the hardware does; the real-machine question in the
+   initiative stays open, with this as a data point.
+
+**Spawn-outs:**
+
+- `project/lessons.md` § "Link 68000 user programs with libgcc's division helpers",
+  `project/lessons.md` § "A custom initramfs list needs /root" and
+  `project/lessons.md` § "Do not time hardware with udelay()".
+- `thoughts/20261203_acsi_interrupt_wait.md` (MagiC's sleep-on-GPIP5 pattern and the shared DMA
+  lock for a floppy driver), `thoughts/20261203_block_read_path_cpu_cost.md` (34 cycles per
+  byte), `thoughts/20261203_block_layer_slab_footprint.md` (356 KB of slab).
+- The initiative (`backlog/20261203_atari_st_nommu_linux.md`): footprint numbers and the ext2
+  decision into its open questions. Operational knowledge is in `README.md` ("Root on an ACSI
+  disk"), `docker/README.md` and the script headers; no `project/reference/` doc.
+
+Commits: `32cc747` kernel (patch 0005, initramfs `/root`), `81e6ede` rootinit and
+`tools/userbuild.sh`, `d7489b9` image tool, boot checks, test harness, READMEs.
+
 ## Acceptance criteria
 
 - In headless Hatari with `--acsi 0=disk.img`, the kernel detects the device, parses the Atari

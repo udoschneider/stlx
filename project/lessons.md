@@ -23,7 +23,36 @@ calls `memset` instead. Test a toolchain with `__builtin_memset(p->a, 0x2d, 8)` 
 at offset 1 and look for `move.l` in the output. (From
 `completed/20261203_first_boot_hatari_natfeats.md`.)
 
+### Link 68000 user programs with libgcc's division helpers pulled in together
+
+The crosstool-ng uClinux gcc (`with-cpu=68000`, one multilib) builds libgcc's `lb1sf68.S`
+helpers so that `__modsi3` calls `__divsi3_internal` with a 16-bit pc-relative `bsr`. When the
+linker pulls those objects out of `libgcc.a` one by one, as uClibc first needs them, they land
+more than 32 KB apart and the link dies with `relocation truncated to fit: R_68K_PC16`. nugget-linux's
+cure, now in `tools/userbuild.sh`: `-Wl,-u,__mulsi3,-u,__divsi3,-u,__udivsi3,-u,__modsi3,-u,__umodsi3`
+forces all of them in at once and adjacent; `-msep-data` matches how the toolchain was built. The
+same toolchain compiles the kernel and the TTP without this because neither links libgcc's
+division helpers from an archive. (From `active/20261203_acsi_host_driver.md`.)
+
 ## Kernel
+
+### A custom initramfs list needs /root, or root= fails with -2 before the disk is even opened
+
+The kernel mounts the `root=` device on `/root` inside the initramfs (`init/do_mounts.c`), then
+pivots. The default cpio list (`usr/default_cpio_list`) has `dir /root 0700`; a hand-written
+`CONFIG_INITRAMFS_SOURCE` list that lacks it produces `VFS: Cannot open root device ... error -2`
+although the device, its partitions and the filesystem are all there, which sends you looking at
+the driver. Add `dir /root 700 0 0` to the list. (From `active/20261203_acsi_host_driver.md`.)
+
+### Do not time hardware with udelay() on this platform; count bus accesses
+
+With HZ=50 and `loops_per_jiffy` calibrated to 6304 on the 16 MHz Mega STE, the 68000 version of
+`__const_udelay` (`asm/delay.h`, no 32x32->64 multiply) computes `loops_per_jiffy >> 11` = 3, so
+`udelay(20)` becomes about 6 loop iterations, under 2 us. A device that needs the 15 us TOS waits
+between DMA mode writes would be driven out of spec without any error message in Hatari, which
+needs no delay at all. Wait by reading a hardware register a known number of times instead (each
+access is a fixed number of bus cycles), as `acsi_settle()` does, and remember that the loop runs
+twice as long at 8 MHz. (From `active/20261203_acsi_host_driver.md`.)
 
 ### On a 68000 the timer tick is the budget: profile it before anything else
 
