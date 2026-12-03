@@ -296,6 +296,9 @@ Decisions this promotion fixes that the reviews found unrecorded:
 - 2026-12-03, decide in the ACSI item: ext2 or FAT for the root.
 - 2026-12-03, decide at the Mega STE acceptance run: cache flush / DMA snooping behaviour on the
   Mega STE (write-through cache, DMA not snooped, unverified).
+- 2026-12-03, verify at the Mega STE acceptance run: the ACSI root partition from
+  `active/20261203_acsi_host_driver.md` mounts as root on the real Mega STE with an ACSI2STM or
+  UltraSatan (moved out of that item at its activation; the dev server cannot reach the machine).
 - 2026-12-03, decide in the first boot item: how much of atafb / atakeyb / ataints moves unchanged
   once `CONFIG_ATARI` is decoupled from MMU.
 
@@ -326,4 +329,4 @@ system variables), `phystop` and the command line handed over in a block pointed
 `d0 = "STLX"`, documented in `docs/boot-handoff.md`; no `bootinfo` chain. One kernel now runs on
 ST, STE and Mega STE: the loader's `cpu=`/`cache=` options set $FFFF8E21, not the kernel. The
 Mega STE cache flush question stays open for the real-hardware run. Next items: the ACSI host
-driver (`backlog/20261203_acsi_host_driver.md`) and the fbcon milestone.
+driver (`active/20261203_acsi_host_driver.md`) and the fbcon milestone.
