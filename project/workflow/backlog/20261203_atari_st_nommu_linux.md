@@ -274,10 +274,11 @@ Decisions this promotion fixes that the reviews found unrecorded:
   to a BusyBox shell on the ST hi-res framebuffer console with working IKBD keyboard input, in
   Hatari (Mega STE, 16 MHz, 4 MB, mono).
 - The same build boots the same way on the real Mega STE at 16 MHz.
-- The root filesystem is a partition on an ACSI device with an Atari partition table, created by
-  the TOS-side installer, and survives a reboot (a file written before reboot is present after).
+- The root filesystem is a partition on an ACSI device with an Atari partition table, made with
+  TOS tools (typed `LNX`) and populated by the installer from the TOS partition, and survives a
+  reboot (a file written before reboot is present after). (Reworded 2026-12-04, see below.)
 - A clean checkout builds kernel, loader, userland and boot files with one command; no toolchain,
-  kernel, Buildroot or BusyBox is compiled by hand.
+  kernel, Buildroot or BusyBox is compiled by hand. (Met 2026-12-04: `tools/build-all.sh`.)
 - The 8 MHz stock ST configuration in Hatari (`--machine st --cpuclock 8 --memsize 4`) boots to
   the shell, however slowly.
 
@@ -430,5 +431,30 @@ third criterion as written) is the maintainer's at the item's close-out; if the 
 this initiative's third criterion and the installer's second get a dated revision then.
 
 Decided at the BusyBox item's close-out: both root shapes stay first-class and
-`active/20261203_tos_installer.md` picks the one it writes to the disk; the third criterion is
+`completed/20261204_tos_installer.md` picks the one it writes to the disk; the third criterion is
 reworded there if the initramfs shape is chosen.
+
+## 2026-12-04: Installer done; the third criterion reworded, the fourth met
+
+`completed/20261204_tos_installer.md` (completed today) decided the root shape and the install
+path, and this section records what that does to the contract here.
+
+**Root shape: the ext2 root** (BusyBox on the partition, `userland/stlxinit.c` as init), as the
+third criterion always said. The initramfs shape stays buildable (`tools/mkroot.sh -x`) as the
+measured alternative, no longer tested.
+
+**Third criterion reworded.** The TOS-side installer that partitions a device is dead: a stock ST
+has one ACSI unit and it holds TOS, so TOS tools own the disk layout and the file transport, and
+a Linux-side installer (`INSTALL.CPI`, booted through `LINUX.TTP`) populates the partition they
+made. The criterion now reads: *"The root filesystem is a partition on an ACSI device with an
+Atari partition table, made with TOS tools (typed `LNX`) and populated by the installer from the
+TOS partition, and survives a reboot (a file written before reboot is present after)."* Verified
+in Hatari by `tools/install-test.sh` (install, second and third boot); the real-disk half is the
+Mega STE acceptance run, as before.
+
+**Fourth criterion met** by `tools/build-all.sh`: from a clean checkout (container image and
+toolchain volume present, `docker/README.md`), one command runs fetch, kernel, loader, user
+space, BusyBox twice, the root and `ROOT.TGZ`, `INSTALL.CPI`, `README.TXT` and `disk.img` into
+`build/release/`, and stops at the first failing step. Nothing is compiled by hand.
+
+The live criteria below are updated accordingly; the originals remain in git.

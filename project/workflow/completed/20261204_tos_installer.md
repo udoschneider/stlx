@@ -16,6 +16,7 @@ filename keeps the old slug. The re-spar of 2026-12-04 and its criteria revision
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
 | Active  | 2026-12-04 |
+| Completed | 2026-12-04 |
 
 ## 2026-12-03: Split out of the initiative
 
@@ -231,6 +232,68 @@ TOS-partition checksum, the XGM numbering; (7) the initiative's dated section re
 third criterion and marking the fourth met. Commit as you go; export the kernel patches with the
 kernel change.
 
+## 2026-12-04: Implementation notes
+
+Built in the order of the work plan, on top of the shell item's tree; every number below is from
+this session's runs (`build/install-test/`, `build/release/`, `build/kbuild-fat.log`).
+
+**Kernel** (patch 0007, `MSDOS_FS` + `NLS_CODEPAGE_437` + `NLS_ISO8859_1` in `atarist_defconfig`):
+`vmlinux.bin` 1,332,972 → 1,398,820 bytes, **+65,848**. By object: `fs/fat` 45.8 KB of text,
+NLS base and the two tables 10.4 KB, `fs/direct-io.c` 5.3 KB (`FAT_FS` selects
+`LEGACY_DIRECT_IO`). The ACSI item's "+16 KB" was a dead-code-elimination measurement with no
+mount path reaching FAT (the lesson "Measure a subsystem's size with a driver configured in"
+applied to a filesystem). Nothing else in the resolved config changed.
+
+**`userland/acsipart.c`** (80,308 bytes bFLT): `block/partitions/atari.c`'s walk in user space,
+plus `blk_add_partition`'s three rules (size 0: no device; start past the end: no device; runs
+past the end: truncated), a content probe of the first 2 KB (ext2 magic, a FAT BPB without
+relying on 0x55AA, all-zero, other) and the cross-check of every slot against `/proc/partitions`
+in the kernel's unit. The first install run was refused by that check: `/proc/partitions` counts
+1 KB blocks, our FAT partition is 16,383 sectors (it starts at sector 1), so the kernel showed
+8,191 blocks against 16,383 sectors. Lesson recorded. Exit 3 on any mismatch and the installer
+refuses, which is the "numbering by construction" promise made in the review, enforced at run
+time as well.
+
+**The installer's BusyBox** (`userland/busybox-install.frag`, `tools/busybox-build.sh -f`):
+285,868 bytes, 33 applets, text 258,196 against the shell's 233,256: **the seven installer
+applets cost 24,940 bytes of text** (the estimate was 30 KB). `tar -z` is not used (it would
+vfork `gunzip`); the script pipes `gunzip -c | tar -x`. The script may use only the applets in
+the two fragments plus hush builtins; the first draft used `sed`, `cut`, `stat` and `cp` and was
+rewritten with `read` loops, `ls -l` and `cat`.
+
+**`userland/install.sh`** is `/init` of `INSTALL.CPI` (387,584 bytes, 84 entries: BusyBox,
+acsipart, device nodes for two ACSI targets with 15 partitions each, the mount points). Output
+goes to `/dev/tty0` and, when `/proc/consoles` shows `/dev/console` is another console (Hatari's
+`nfcon`), there too with the `stlx install:` prefix the test greps; on a real machine the lines
+appear once. The id gate (`LNX`/`RAW` only) runs before anything else and `force` does not touch
+it; `force` answers the overwrite questions and powers off at the end; the target, its id and
+the 5 s countdown print on every path. Errors drop to a `while :; do sh; done` loop on the screen
+(PID 1 must not exit). The marker `/etc/stlx-installed` is written after `sync`, last.
+
+**`tools/mkroot.sh -t`** (`ROOT.TGZ`: 164,681 bytes, 52 entries, ustar, owner 0:0, device nodes
+from the list, gzip mtime 0 so two builds are byte-identical) and **`-i`**; **`tools/mkacsi-image.sh
+-E`** (blank `LNX`) and **`-X`** (an XGM region at slot 3: sub-root sectors as `atari.c` reads
+them, a 1 MB `RAW` and a 4 MB `LNX` sub-partition, numbered p3 and p4 by the kernel: " acsi0: AHDI
+p1 p2 XGM< p3 p4 >" in the log).
+
+**`tools/build-all.sh`**: nine steps, `build/release/` with `LINUX.TTP` 3,232, `VMLINUX.BIN`
+1,398,820, `INSTALL.CPI` 387,584, `ROOT.TGZ` 164,681, `README.TXT` 2,581 (CR LF), `disk.img`
+16 MiB; exit 1 naming the failing step. The release `disk.img` carries the marker (written by the
+build, not by an install) and no autostart; with an `EMUDESK.INF` copied in it booted to the
+shell in Hatari (init at 8.18 s, `build/install-dev/release-boot.log`).
+
+**`tools/install-test.sh`**: nine runs, codes 2-10. The first full run passed all nine, but the two
+refusal runs had passed on their log lines alone: the scenario string for the driver was
+word-split with literal quotes, the driver timed out and the shell check never ran, while
+`tools/hatari-ttp-boot.sh -K` reports a driver's failure without failing. Fixed (scenario
+functions; every driven run must end with the driver's typed `poweroff`, as `tools/shell-test.sh`
+requires), the two cases re-run (`build/install-test-refusal/`, both passed with the shell on the
+screenshot), then the whole suite once more as the close-out run (below).
+
+**Found on the way:** the 1 KB block unit (lesson); `pkill -f` with a pattern that occurs in the
+calling command line kills the caller (not a project lesson); `podman -v` takes a relative host
+path for a named volume, so `tools/busybox-build.sh -o` now makes the path absolute.
+
 ## Acceptance criteria
 
 - `tools/build-all.sh` on a clean checkout (toolchain volume and container present) produces one
@@ -267,3 +330,65 @@ kernel change.
   acceptance run, which also verifies a real TOS partition's BPB and media byte).
 - The initramfs root shape (`tools/mkroot.sh -x` stays buildable, no longer tested or installed).
 - Resizing, preserving or converting existing partitions; anything graphical.
+
+## 2026-12-04: Close-out
+
+Acceptance criteria walked against a fresh run of `tools/install-test.sh` on repo commit `95c94ff`
+(nine runs, exit 0, `build/install-test-final/results.txt`; every driven run ended with the
+driver's typed `poweroff`), `tools/build-all.sh` on the same tree (exit 0, `build/release/`), the
+release `disk.img` booted to the shell with an autostart copied in (init at 8.18 s), and the older
+checks re-run on the FAT kernel: `tools/hatari-boot.sh`, `tools/acsi-root-test.sh -o "cpu=16
+cache=on"` (both boots, 397 KB/s), `tools/fbcon-test.sh -q`, all exit 0.
+
+1. `tools/build-all.sh` produces one release directory with `LINUX.TTP`, `VMLINUX.BIN`,
+   `INSTALL.CPI`, `ROOT.TGZ`, `README.TXT` and `disk.img`, exits non-zero on a failing step,
+   nothing compiled by hand: **verified** (nine steps, `build/release/sizes.txt`; `step()` exits 1
+   naming the step; the toolchain volume and the container image are the documented one-time
+   setup, as the criterion allows).
+2. Headless Hatari, TOS partition with the release files, blank `LNX` second partition,
+   `install=acsi0p2,force` formats, unpacks, writes `/etc/stlx-installed` last, prints a line the
+   log can check; a second boot with `root=/dev/acsi0p2` reaches the hush prompt; a file written
+   there is present after a third boot: **verified** (runs `install`, `boot2`, `boot3`; the line is
+   `stlx install: done: ...`; the marker is written after `sync` and before the read-only
+   remount check).
+3. The interactive path through the control socket: the table (id, start, size, TOS / Linux /
+   empty) printed and the question asked; refuses an id other than `LNX`/`RAW` even with `force`;
+   refuses an ext2 with the marker unless `yes`; refuses an extent past the device; offers to
+   redo after an interrupted install; drops to a shell on any error; each refusal its own test
+   case with its own exit code: **verified** (runs `interactive` 5, `id` 6, `extent` 7, `marker`
+   8, `redo` 9; the shell on the screenshot in each refusal run). One deviation from the wording:
+   the table shows the start sector on the target line and in the log table, not in the
+   on-screen table, whose columns are partition, id, size, kind, content; the start is in
+   acsipart's output the installer logs.
+4. The TOS partition mounted read-only and byte-identical before and after (checksum); the kernel
+   gains `MSDOS_FS` and its two NLS tables, the image delta recorded here: **verified** (`-o ro`
+   in `userland/install.sh`; sha256 of sectors 1..16383 equal in the `install` run; +65,848 bytes,
+   "Implementation notes").
+5. An `XGM` chain numbered by the helper exactly as the kernel numbers it, verified on a Hatari
+   image built with such a chain: **verified** (run `xgm`: " acsi0: AHDI p1 p2 XGM< p3 p4 >",
+   acsipart's cross-check `ok` on all four slots or the installer would have refused, the root
+   installed onto p4 and booted from `root=/dev/acsi0p4`).
+6. The initiative's third criterion reworded in a dated section and its fourth marked met by
+   `tools/build-all.sh`: **verified** (`backlog/20261203_atari_st_nommu_linux.md`, "Installer
+   done; the third criterion reworded, the fourth met", live criteria updated).
+
+Out of scope, confirmed not drifted into: partitioning from Linux and writing the TOS partition
+(the installer mounts it `ro` and writes `/dev/$target` only; `-E`/`-X` are host-side image
+options); a floppy driver or a TOS-side ACSI program (none); ICD-format tables (untested, named;
+`thoughts/20261204_real_partitioner_tables.md`) and the real Mega STE run (the initiative's);
+the initramfs root shape (`tools/mkroot.sh -x` still stages it, nothing tests or installs it);
+resizing, preserving or converting partitions, anything graphical (none).
+
+**Intervention level: none.** The maintainer gave the activation contract; the detours were
+found and fixed from the logs and screenshots: the kernel's 1 KB block unit in
+`/proc/partitions` refusing the first install (lesson), the install script's first draft using
+applets the installer's BusyBox does not carry, podman reading a relative `-o` path as a volume
+name, the test's refusal scenarios passing on log lines alone until the driver's end was made a
+requirement, and the FAT size delta being four times the ACSI item's estimate (explained, not a
+bug). Recorded in `project/instrumentation/closeouts.csv`.
+
+**Spawn-outs:** `project/lessons.md` § "/proc/partitions counts 1 KB blocks";
+`thoughts/20261204_real_partitioner_tables.md` (ICD and real partitioner tables as fixtures);
+the initiative's dated section. Operational knowledge is in `README.md` ("Installing on a
+machine"), `build/release/README.TXT` (generated by `tools/build-all.sh`) and the script and
+source headers; no `project/reference/` doc.

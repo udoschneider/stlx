@@ -171,6 +171,19 @@ instead of one 30 KB move. Measure drawing by typing lines and bracketing them w
 `/proc/stat` or the profiler, never by the boot time. (From the BusyBox item, 2026-12-03;
 `thoughts/20261203_console_output_cost.md` has the profile.)
 
+### /proc/partitions counts 1 KB blocks: an odd sector count shows one sector less than the table
+
+The ACSI installer's table helper computes partition sizes in 512-byte sectors from the AHDI root
+sector and compared them with `/proc/partitions`, whose third column is `bdev_nr_sectors() >> 1`:
+the FAT partition our image tool writes is 16383 sectors long (it starts at sector 1), the kernel
+reported 8191 blocks, the helper saw 16382 against 16383 and refused the first install run as a
+table mismatch. Compare in the kernel's unit (`sectors / 2` against blocks), and remember the same
+rounding when a partition size from `/proc/partitions` is turned back into sectors. The kernel
+also truncates a partition that runs past the device to the device's end and skips one that
+starts past it or has size 0 (`block/partitions/core.c`, `blk_add_partition`); a replica of the
+table walk must apply the same three rules or it will mismatch on a broken table, which is
+exactly when it matters. (From the installer item, 2026-12-04; `userland/acsipart.c`.)
+
 ## Emulation
 
 ### Hatari autostarts only through its GEMDOS emulation; on a disk image, write the INF yourself

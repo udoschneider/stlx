@@ -4,3 +4,4 @@ date,slug,intervention,commit
 2026-12-03,acsi_host_driver,minor,d7489b9
 2026-12-03,fbcon_st_console,none,8da5700
 2026-12-04,busybox_userland,none,440efd9
+2026-12-04,tos_installer,none,95c94ff
