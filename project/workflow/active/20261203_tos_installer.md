@@ -15,6 +15,7 @@ filename keeps the old slug. The re-spar of 2026-12-04 and its criteria revision
 | ------- | ---------- |
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
+| Active  | 2026-12-04 |
 
 ## 2026-12-03: Split out of the initiative
 
@@ -200,6 +201,35 @@ device into a Linux-side installer that populates a partition TOS tools made, pl
 one-command build. All three original criteria are replaced; the original out-of-scope list
 excluded "a Linux-side installer", which is now the design. The live sections below are the
 contract; the originals remain in git.
+
+## 2026-12-04: Promoted to active
+
+Activated right after the re-spar; the maintainer confirmed the six criteria and the exclusions
+of the criteria revision as the activation contract (one question, "as written"). Starting point:
+the completed shell item (`completed/20261204_busybox_userland.md`): BusyBox 1.36.1 built by
+`tools/busybox-build.sh` from `userland/busybox.frag`, the ext2 root staged by `tools/mkroot.sh -e`
+with `userland/stlxinit.c`, `tools/mkacsi-image.sh` writing the AHDI root sector, the FAT boot
+partition and the ext2 root, `tools/shell-test.sh` and `tools/shell-drive.py` for driven runs;
+the kernel of patch 0006 (`vmlinux.bin` 1302 KB, ext2 only, no FAT, no sysfs).
+
+Work plan, in order: (1) the kernel: `MSDOS_FS` with `NLS_CODEPAGE_437` and `NLS_ISO8859_1` in
+`atarist_defconfig`, the image delta recorded, patches exported; (2) `userland/acsipart.c`, the
+AHDI table helper replicating `block/partitions/atari.c`'s walk (flag bit, the five accepted ids,
+XGM chains, ICD fallback) and printing id, start, size and a TOS / Linux / empty verdict, checked
+against `/proc/partitions`; (3) `userland/busybox-install.frag` layered on the base fragment
+(`mkfs.ext2`, `tar`, `gunzip`, `od` or `hexdump`, `mount`, `sync`), built by `tools/busybox-build.sh`
+into its own output, and `tools/mkroot.sh -i` staging `INSTALL.CPI` with the install script as
+init (list, ask, the id gate that `force` cannot pass, the extent check, the installed-marker
+check and redo offer, `mkfs.ext2 -L stlxroot`, `gunzip -c | tar -x`, `install.log`, the marker
+last, unmount-remount-stat, the shell on error) and `tools/mkroot.sh -t` writing `ROOT.TGZ` with
+Python's `tarfile` (device nodes without root); (4) `tools/mkacsi-image.sh -E` (blank `LNX`
+partition) and an XGM-chain layout option for criterion 5; (5) `tools/build-all.sh`: fetch,
+kernel, loader, BusyBox twice, roots, tarball, `INSTALL.CPI`, `README.TXT`, `disk.img`, into one
+release directory; (6) `tools/install-test.sh`: the unattended install, the second and third
+boots through the shell check, the interactive path and each refusal with its exit code, the
+TOS-partition checksum, the XGM numbering; (7) the initiative's dated section rewording its
+third criterion and marking the fourth met. Commit as you go; export the kernel patches with the
+kernel change.
 
 ## Acceptance criteria
 

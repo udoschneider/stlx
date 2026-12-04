@@ -430,5 +430,5 @@ third criterion as written) is the maintainer's at the item's close-out; if the 
 this initiative's third criterion and the installer's second get a dated revision then.
 
 Decided at the BusyBox item's close-out: both root shapes stay first-class and
-`backlog/20261203_tos_installer.md` picks the one it writes to the disk; the third criterion is
+`active/20261203_tos_installer.md` picks the one it writes to the disk; the third criterion is
 reworded there if the initramfs shape is chosen.
