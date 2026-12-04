@@ -15,6 +15,7 @@ summary: |
 | Thought | 2026-12-04 |
 | Backlog | 2026-12-04 |
 | Active  | 2026-12-04 |
+| Completed | 2026-12-04 |
 
 ## 2026-12-04: Initial thought
 
@@ -220,6 +221,51 @@ The live `## Acceptance criteria` section below carries the new wording.
   unarchiver, manual and README; disk 2 the 453,506-byte second volume with 276 KB free. The
   kernel can grow by about 270 KB compressed before a third disk appears; the script just adds
   `disk3/`.
+
+## 2026-12-04: Close-out
+
+Shipped in commit `4d93f9c`. The verification run: `tools/build-all.sh` from the committed tree
+(every step green, the dist step last), then `tools/floppy-test.sh` and `tools/floppy-test.sh
+-m` on its output; `tools/dist.sh` also checks its own zip and images.
+
+**Criteria walk**
+
+1. The zip: **verified.** `build/dist/stlx-954148d-dirty.zip` (1,076,358 bytes), `<version>`
+   from `git describe --always --dirty --tags`; `unzip -Z1` lists exactly the six names, flat;
+   `VERSION.TXT` holds the version; `dist.sh` unzips it and `cmp`s every file against the
+   staging copy of `build/release/`.
+2. The per-disk set: **verified** (as revised today). `stlx-954148d-dirty-floppy/disk1/`
+   holds `UNARJ.TTP`, `UNARJ.TXT`, `README.TXT`, `STLX.ARJ`; `disk2/` holds `STLX.A01`; `arj t`
+   passes; `mcopy` placed every file (disk 1 ends with 1,024 bytes free); `floppy.txt` records
+   the volume size (729,088) and the reserve (102,400). The package and the two files are
+   sha256-checked against the pins in `tools/dist.sh`; nothing binary is committed;
+   `docs/unarj.md` has URL, hashes and terms.
+3. The Hatari check: **verified.** `tools/floppy-test.sh` boots EmuTOS with `disk1.st` in A,
+   autostarts `UNARJ.TTP` from a GEMDOS drive C with `x -~k -y A:\STLX.ARJ`, swaps to
+   `disk2.st` on "Continue with next volume", and `cmp`s the six files: all identical, exit 0.
+4. MSA and ST images: **verified.** One `.st` and one `.msa` per disk; `hmsa` converts the
+   `.msa` back to a byte-identical `.st`; `tools/floppy-test.sh -m` boots from the `.msa`
+   images and passes the same comparison.
+5. The fallback: **verified as written down and not needed.** The spike section above is the
+   log; the bin-packed-zip fallback remains in the initial thought.
+
+**Out of scope walk:** `disk.img` not in the zip (the six names are listed and checked):
+confirmed. No TOS-side installer program (UNARJ is a third-party unarchiver, the desktop
+copies): confirmed. No real floppies written, no Mega STE run: confirmed. No release on a
+hosting site, tag or changelog: confirmed. No STZip check of the single zip (host `unzip` only):
+confirmed.
+
+**Intervention level: none.** The maintainer gave the activation; the session ran the spike,
+the scripts, the checks and this close-out without intervention.
+
+**Spawn-outs**
+
+- `project/lessons.md` § "Hatari boots from the medium given last on its command line" (new)
+  and an addition to § "Hatari's stdout is block-buffered into a log file" (`stdbuf -o0`,
+  prompt lines without a newline).
+- `docs/unarj.md`: the unarchiver's provenance and terms, consulted whenever disk 1 changes.
+- No seed thought: the next step is the initiative's Mega STE acceptance run, already in
+  `backlog/20261203_atari_st_nommu_linux.md`.
 
 ## Acceptance criteria
 
