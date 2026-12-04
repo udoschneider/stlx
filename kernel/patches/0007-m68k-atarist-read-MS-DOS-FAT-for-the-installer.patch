@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Fri, 4 Dec 2026 08:09:53 +0000
+Subject: [PATCH] m68k: atarist: read MS-DOS FAT for the installer
+
+The installer (the stlx installer item) boots from the TOS partition
+through LINUX.TTP with an install initramfs and reads the root tarball
+from that same partition, so the kernel mounts FAT read-only: MSDOS_FS
+(8.3 upper-case names, no VFAT long names, no iocharset) with codepage
+437 and iso8859-1, the two NLS tables the ACSI item measured. The TOS
+partition must look like FAT16 to Linux (8 MB or more with AHDI's 1 KB
+clusters); the installer says so when the mount fails.
+
+vmlinux.bin grows from 1,332,972 to 1,398,820 bytes (+65,848): fs/fat
+45.8 KB of text, the NLS base and two tables 10.4 KB, and fs/direct-io
+5.3 KB, which FAT_FS selects (LEGACY_DIRECT_IO). The ACSI item's
+"+16 KB" for FAT and NLS was measured without a mount path and with
+dead code elimination on, which dropped most of it.
+---
+ arch/m68k/configs/atarist_defconfig | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+index 026722eed..c496e8449 100644
+--- a/arch/m68k/configs/atarist_defconfig
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -62,10 +62,13 @@ CONFIG_KEYBOARD_ATARIST=y
+ # CONFIG_DEVMEM is not set
+ # CONFIG_DNOTIFY is not set
+ CONFIG_EXT2_FS=y
++CONFIG_MSDOS_FS=y
+ # CONFIG_INOTIFY_USER is not set
+ CONFIG_PROC_FS=y
+ # CONFIG_SYSCTL is not set
+ # CONFIG_SYSFS is not set
++CONFIG_NLS_CODEPAGE_437=y
++CONFIG_NLS_ISO8859_1=y
+ # CONFIG_SYMBOLIC_ERRNAME is not set
+ # CONFIG_DEBUG_MISC is not set
+ CONFIG_PANIC_ON_OOPS=y
