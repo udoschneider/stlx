@@ -131,6 +131,96 @@ displayed and confirmed unchanged (the maintainer checked that `disk.img` is not
 files: it is the Hatari ACSI image, PC-side only). Implementation is not started with this move;
 the first task when it starts is the UNARJ spike (criterion 3) before any packaging code.
 
+## 2026-12-04: The UNARJ spike
+
+Run before any packaging code, as the activation asked. The result decides the shape: **ARJ
+volumes ship; the fallback is not needed.**
+
+**The unarchiver is not the one the thought named.** UNARJ 2.30 for the ST (Gero Zahn, 1991,
+the atariuptodate entry, on Atari Journal PD disk 296) has no multi-volume code: its `UNARJ.C`
+reads the volume flags only to print them in a listing, and its usage text offers `e x t l v`.
+The usage text the thought cited ("lists multi-volume extraction") belongs to a different
+program in the Compendium CD's `arj_992a.lzh`: **UNARJ-ST 9.92 by the TOS-crew** (Insh_Allah
+and Mr Ni!, 1994, a rewrite, "compatible with ARJ 2.41"), whose `-~k` option pauses before the
+first archive and before every further volume for the disk swap. That is the binary on disk 1,
+with its manual `UNARJ.TXT` next to it, as its authors ask; `docs/unarj.md` records URL,
+hashes and the terms ("mind-warez", no warranty, ship it with the documentation).
+
+**The host has no `arj` and no LZH extractor.** Both are Debian packages; they went into the
+build container as a trailing layer (`docker/Dockerfile`), so `tools/dist.sh` runs them with
+`podman run` the way the kernel build runs its compiler, and nothing is installed on the host.
+Hatari, mtools, zip and `hmsa` stay host tools (the check needs Hatari on the host anyway).
+
+**Spike log, Hatari 2.6.1, EmuTOS 1.4, Mega STE 16 MHz, 4 MB.** Two 720 KB images from
+`mformat -f 720` + `mcopy`; disk 1: `UNARJ.TTP`, `UNARJ.TXT`, `README.TXT`, `STLX.ARJ`
+(619,409 bytes); disk 2: `STLX.A01` (460,307). Drive C a GEMDOS directory with `UNARJ.TTP`,
+autostarted with `x -~k -y A:\STLX.ARJ` injected through the breakpoint chain, the driver on the
+control socket:
+
+1. Autostart silent, desktop idle: Hatari boots from the medium given *last* on its command
+   line, and the autostart belongs to the boot drive. `--disk-a` moved before `--harddrive`.
+2. "Drive not ready": an edit had dropped `--disk-a` altogether. Restored.
+3. Driver stuck on the first prompt: UNARJ's `[YNQA] ?` line has no newline and Hatari's stdout
+   is block-buffered. `stdbuf -o0 hatari`, and the driver now matches the unfinished last line.
+4. Pass. `Start searching for files [YNQA] ?` Y; `LINUX.TTP`, `VMLINUX.BIN` "File continued
+   on next volume"; `Continue with next volume [YNQA] ?`; `hatari-option --disk-a d2.st`,
+   Y; `Processing archive <A:\STLX.A01>`, "start depacking at fileposition <1087929>",
+   `VMLINUX.BIN`, `INSTALL.CPI`, `ROOT.TGZ`, `README.TXT`, `VERSION.TXT`, CRC OK on each;
+   "Time used: 00:01.41.36" of machine time. All six files in `C:\STLX\` byte-identical with
+   `build/release/` (`cmp`).
+
+UNARJ-ST 9.92 extracts into a folder named after the archive (`STLX`) by default; the README
+says so. The archive is written with `arj a -e -y -2d -jm -v<size> -vr<reserve>`: `-2d` keeps
+the headers an ARJ 2.41 reader takes, `-y` answers the "OK to process next volume" question
+that otherwise ends the run with no terminal, `-vr` keeps disk 1's space for the unarchiver and
+the README so every disk fills (disk 1 ends with 1,024 bytes free).
+
+## 2026-12-04: Criteria revision
+
+Two assumptions in the backlog contract broke on contact with TOS and with the binary.
+
+**Criterion 2 updated to:** "The same command writes the per-disk set: ARJ volumes `STLX.ARJ`,
+`STLX.A01`, ... (8.3 names, TOS has no others) in a directory named after the version, with
+UNARJ.TTP and its manual alongside the first volume, holding the same six files as the zip."
+The version is in the directory name, the image names and `VERSION.TXT`, not in the volume
+names: `git describe` gives `954148d-dirty` today and `v0.1-3-g954148d` after a tag, neither
+8.3.
+
+**Criterion 2's provenance bullet updated to:** "UNARJ.TTP is UNARJ-ST 9.92 (TOS-crew), fetched
+as the package `arj_992a.lzh` from a pinned URL and verified against a pinned sha256 for the
+package and for the two files taken out of it; the binary is not committed; URL, hashes and the
+terms are recorded in `docs/unarj.md`." The 2.30 port the thought named cannot read a split
+archive (see the spike).
+
+**Criterion 5 (the fallback) is met by not being needed:** the Hatari check passed with UNARJ;
+the spike log above is the record. The bin-packed-zip fallback stays written down in the
+thought as what to do if the unarchiver ever has to change.
+
+The live `## Acceptance criteria` section below carries the new wording.
+
+## 2026-12-04: Implementation notes
+
+- `tools/dist.sh` (new): the zip, the volumes, the images, the checks (unzip and compare, `arj
+  t`, every disk's files fit, the `.msa` converts back to the `.st`), `dist.txt` and
+  `floppy.txt` with the sizes and the volume size. Each floppy gets its own 24-bit serial at
+  bytes 8..10 of the boot sector (TOS tells disks apart by it when it misses the write-protect
+  flip; mformat leaves its name there, the same on every disk) and a word sum that is not
+  0x1234.
+- `tools/floppy-test.sh` (new): the Hatari check, `.st` by default, `-m` for the `.msa`
+  images; exit 0/1/2/3. Both passed on the two-disk set.
+- `tools/shell-drive.py`: `key` (one key, no Enter), `hatari` (hatari-option), `quit`
+  steps; a prompt on the unfinished last line of the log matches.
+- `tools/build-all.sh`: the dist step at the end; README.TXT section E, the floppy
+  instructions, and step 2 names the zip.
+- `docker/Dockerfile`: `arj` and `lhasa` as a trailing layer (the toolchain layers stay
+  cached; the image rebuilt in under a minute).
+- `docs/unarj.md`: provenance and terms. `project/lessons.md`: two Hatari lessons (boot order
+  and autostart; `stdbuf` and prompt lines).
+- Sizes today: zip 1,076,040 bytes; disk 1 holds the 626,049-byte first volume plus 101 KB of
+  unarchiver, manual and README; disk 2 the 453,506-byte second volume with 276 KB free. The
+  kernel can grow by about 270 KB compressed before a third disk appears; the script just adds
+  `disk3/`.
+
 ## Acceptance criteria
 
 - One command (`tools/dist.sh`, or a step of `tools/build-all.sh`) writes
@@ -138,12 +228,14 @@ the first task when it starts is the UNARJ spike (criterion 3) before any packag
   - The zip holds exactly LINUX.TTP, VMLINUX.BIN, INSTALL.CPI, ROOT.TGZ, README.TXT and
     VERSION.TXT, flat (no directory prefix); VERSION.TXT contains `<version>`
   - `unzip` of it gives files byte-identical to `build/release/`
-- The same command writes the per-disk set: ARJ volumes named after the version, and UNARJ.TTP
-  alongside the first volume, holding the same six files as the zip
+- The same command writes the per-disk set: ARJ volumes `STLX.ARJ`, `STLX.A01`, ... (8.3
+  names, TOS has no others) in a directory named after the version, with UNARJ.TTP and its
+  manual alongside the first volume, holding the same six files as the zip
   - Every disk's files fit its 720 KB double-density FAT image (`mcopy` succeeds); the volume
     size the script used is recorded in the output
-  - UNARJ.TTP is fetched from a pinned URL and verified against a pinned sha256; the binary is
-    not committed; URL, hash and licence text are recorded in the repo
+  - UNARJ.TTP is UNARJ-ST 9.92 (TOS-crew), fetched as the package `arj_992a.lzh` from a pinned
+    URL and verified against a pinned sha256 for the package and for the two files taken out of
+    it; the binary is not committed; URL, hashes and the terms are recorded in `docs/unarj.md`
 - The Hatari check passes: a script boots EmuTOS with disk 1 in drive A, runs UNARJ.TTP, swaps
   the floppy images through the control socket when asked, and compares every extracted file
   byte for byte with `build/release/`; exit 0 is the pass
@@ -175,7 +267,9 @@ the first task when it starts is the UNARJ spike (criterion 3) before any packag
 - STZip 2.6 (Vincent Pomey, 1994, freeware/postcardware): https://atariuptodate.de/en/1924/st-zip
   and https://www.atarimania.com/utility-atari-st-stzip_45208.html (compatibility claim,
   command-line mode, no multi-volume mention).
-- UNARJ 2.30 for the ST: https://atariuptodate.de/en/1906/unarj ; UNARJ usage text:
+- UNARJ 2.30 for the ST: https://atariuptodate.de/en/1906/unarj (its source, from Atari Journal
+  PD disk 296 at downloads.atari-home.de, has no multi-volume code; see the spike). UNARJ usage
+  text, which turned out to be UNARJ-ST 9.92's (TOS-crew, 1994, the one shipped; `docs/unarj.md`):
   https://discmaster.textfiles.com/view/5622/The%20Atari%20Compendium%20(Toad%20Computers)%20(1994).iso/files/compress/arj_992a.lzh/UNARJ.TXT
 - The PC-to-ST ARJ recipe:
   https://www.jamesfmackenzie.com/howto/how-to-copy-large-files-to-atari-st-using-compression-arj-unarj/

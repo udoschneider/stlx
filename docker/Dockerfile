@@ -29,3 +29,8 @@ RUN sed -i 's|            y,,) CT_KconfigEnableOption "UCLIBC_FORMAT_FLAT" "${ds
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends zopfli && rm -rf /var/lib/apt/lists/*
 USER build
+# tools/dist.sh packs the floppy set: arj writes the volumes, lhasa unpacks the
+# ST unarchiver's LZH package. Neither is on a typical host, both are here.
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends arj lhasa && rm -rf /var/lib/apt/lists/*
+USER build

@@ -25,8 +25,13 @@
 #                 SD card for ACSI2STM / UltraSatan and boot, no installer
 #                 needed; the straight path when a PC is at hand
 # plus a sizes.txt with every file's size. The staging directories stay in
-# build/ (build/release-root, build/release-install).
-# See project/workflow, the installer item (the initiative's fourth criterion).
+# build/ (build/release-root, build/release-install). The last step,
+# tools/dist.sh, packages the release for the trip to a machine into
+# build/dist/: stlx-<version>.zip, and stlx-<version>-floppy/ with the
+# files as ARJ volumes on 720 KB disks (.st and .msa images, the unarchiver
+# on disk 1); tools/floppy-test.sh checks the floppy set in Hatari.
+# See project/workflow, the installer item (the initiative's fourth criterion)
+# and the distribution item.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=$here/build/release
@@ -84,8 +89,9 @@ A. Prepare the disk with TOS tools
       GEM or BGM one.
    2. The TOS partition you install from must be 8 MB or larger (Linux reads
       it as FAT16 only from that size). Copy LINUX.TTP, VMLINUX.BIN,
-      INSTALL.CPI and ROOT.TGZ into one folder on it, by floppy, card
-      reader or network, whatever TOS reads.
+      INSTALL.CPI and ROOT.TGZ into one folder on it: unzip
+      stlx-<version>.zip there (STZip on the ST, or on a PC with the card
+      in a reader), or use the floppy set (E).
 
 B. Install
    3. From the desktop, open LINUX.TTP (double-click; TOS asks for
@@ -119,6 +125,19 @@ D. SD cards (ACSI2STM, UltraSatan), with a PC at hand
    holds a TOS partition with these files and the installed Linux root on
    a second partition. Boot the ST from it, open LINUX.TTP as in step 7.
 
+E. Floppies only
+   The floppy set (stlx-<version>-floppy: disk1, disk2, ... as .st images
+   for dd on a PC and .msa for an ST imager or Gotek, or the files of
+   each diskN folder on a freshly formatted 720 KB disk) holds the same
+   files as ARJ volumes, with the unarchiver on disk 1. Copy UNARJ.TTP
+   from disk 1 into a folder on the hard disk, open it and type
+
+        x -~k -y A:\STLX.ARJ
+
+   Answer Y. When it asks to continue with the next volume, put in the
+   next disk and answer Y again. The files land in a folder STLX inside
+   the folder UNARJ.TTP is in; go on with step 3 from there.
+
 If the TOS partition does not mount, it is probably smaller than 8 MB.
 Sources, build scripts and the design record: the stlx repository.
 TXT
@@ -134,3 +153,7 @@ step "disk.img" "$here/tools/mkacsi-image.sh" -b 8 -r 8 -n "$here/build/release-
 
 (cd "$out" && ls -l LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT disk.img | awk '{printf "%-12s %10d bytes\n", $NF, $5}') | tee "$out/sizes.txt"
 echo "== release in $out"
+
+step "the distribution: the zip and the floppy set" "$here/tools/dist.sh" -r "$out"
+cat "$here/build/dist/dist.txt"
+echo "== distribution in $here/build/dist"

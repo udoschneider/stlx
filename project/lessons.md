@@ -221,3 +221,17 @@ are prompt. Separately, `hatari-event keydown 2` presses the *character* "2" (ma
 the host keyboard), a longer argument is a number parsed with base 0, so `08` is bad octal and
 drops the key: send the eight single-digit ST scancodes as `0x02`..`0x09`, the rest in decimal,
 and never a bare character. (From the BusyBox item, 2026-12-03; `tools/shell-drive.py`.)
+The TOS console captured with `--conout 2` is on that same stdout; `stdbuf -o0 hatari ...`
+makes it prompt, which is what a driver waiting for a TOS program's prompt needs. A prompt is
+a line without its newline: match the unfinished last line of the log too, or the wait ends
+only when the next line arrives. (From the distribution item, 2026-12-04; `tools/floppy-test.sh`.)
+
+### Hatari boots from the medium given last on its command line; put `--disk-a` before `--harddrive`
+
+A floppy image and a GEMDOS drive directory together: Hatari boots from whichever came last,
+and the autostart (`--auto`, the virtual desktop INF) belongs to the boot drive. With
+`--harddrive DIR --auto 'C:\PROG.TTP' --disk-a IMG` the desktop comes up idle and the program
+never starts; with `--disk-a IMG --harddrive DIR --auto ...` it starts and reads the floppy.
+A disk inserted at run time (`hatari-option --disk-a NEXT`) is seen by EmuTOS at the next
+access, so a TOS program's "insert the next disk" pause works headless. (From the distribution
+item, 2026-12-04; `tools/floppy-test.sh`.)

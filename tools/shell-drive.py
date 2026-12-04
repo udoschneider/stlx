@@ -20,9 +20,13 @@ The scenario comes from the file named by the STLX_DRIVE environment variable
 per line:
   wait-log TEXT          wait until a log line contains TEXT
   type TEXT              type TEXT and Enter on the ST keyboard
+  key CHAR               press one key, no Enter (a [YNQA]-style prompt)
   wait-screen TEXT       take screenshots until one shows TEXT (decoded with
                          tools/screen-text.py, the kernel's own glyphs)
   shot NAME              keep the last screenshot as NAME.png next to SHOT
+  hatari OPTIONS         change Hatari options at run time (hatari-option
+                         OPTIONS), e.g. "--disk-a next.st" to swap the floppy
+  quit                   end the emulation (hatari-shortcut quit)
   sleep SECONDS          wall-clock pause (the machine runs fast-forward)
   mark TEXT              write "shell-drive: TEXT" to the log, with the time
 A step that does not happen within WAIT_S seconds ends the run with exit 1
@@ -79,11 +83,15 @@ class Log:
                 f.seek(self.pos)
                 data = f.read()
             if data:
-                lines = data.split(b"\n")
-                self.pos += len(data) - len(lines[-1])
-                for line in lines[:-1]:
-                    if text.encode() in line:
-                        return True
+                # a prompt is a line without its newline yet, so the
+                # unfinished last line is searched too and consumed on a
+                # match; otherwise only the complete lines are consumed
+                at = data.find(text.encode())
+                if at >= 0:
+                    nl = data.find(b"\n", at)
+                    self.pos += len(data) if nl < 0 else nl + 1
+                    return True
+                self.pos += len(data) - len(data.split(b"\n")[-1])
             time.sleep(0.05)
         return False
 
@@ -231,6 +239,17 @@ def main(argv):
             dest = os.path.join(os.path.dirname(os.path.abspath(shot)), arg + ".png")
             shutil.copy(last, dest)
             log.say("screenshot %s" % dest)
+        elif op == "key":
+            h.send("hatari-option --fast-forward off")
+            h.key(arg)
+            h.send("hatari-option --fast-forward on")
+            log.say("pressed \"%s\"" % arg)
+        elif op == "hatari":
+            h.send("hatari-option " + arg)
+            log.say("hatari-option %s" % arg)
+        elif op == "quit":
+            h.send("hatari-shortcut quit")
+            log.say("quit")
         elif op == "sleep":
             time.sleep(float(arg))
         elif op == "mark":
