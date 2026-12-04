@@ -405,3 +405,26 @@ a tick at ~40k cycles) and no clocksource (jiffies timekeeping), where we tick a
 12288 Hz Timer C clocksource. Both are in `thoughts/20261203_tick_and_wakeup_cost.md`, with
 `thoughts/20261203_hz25_alternate_timer_c_ticks.md` now ungated by this evidence. The console
 item `completed/20261203_fbcon_st_console.md` is done.
+
+## 2026-12-04: BusyBox shell on the console; the RAM side of the first open question closed
+
+`active/20261203_busybox_userland.md`: BusyBox 1.36.1 with hush and 26 applets (233 KB of text,
+one 64 KB block per process) gives a prompt on the ST screen from an ACSI image in Hatari, at
+16 MHz and on the 8 MHz ST, with commands typed on the ST keyboard and their output on
+screenshots, and a file written from the shell survives the reboot. Built two ways and measured
+by a rule fixed before the numbers: BusyBox in an initramfs with its text mapped in place and
+shared (the ACSI partition mounted on `/root`), or BusyBox on the ext2 partition with its text
+copied per process (what this kernel does with a flat binary from ext2). **RAM: with the shell
+idle after ten commands, `MemAvailable` is 1140 KB (initramfs) or 1096 KB (ext2), `MemFree`
+1424 or 1212 KB, the largest free block 1 MB on both, and no exec failed**: a shell plus its
+applets leave about a megabyte, so the RAM side of the 8 MHz / 4 MB question is closed as
+decided above, RAM is not the limit. The limits are time: an exec costs 0.74 s at 16 MHz and
+about 2 s at 8 MHz on both roots (not the text copy), and **a line drawn on the console from
+user space costs 0.34 s at 16 MHz, 0.7 s at 8 MHz** (fbcon's cell-compare scroll handing the
+driver a thousand small moves; the console item's 9 ms a line measured a replayed boot log, not
+live drawing), so `ls -l /` is 5.4 s at 16 MHz and 12.3 s at 8 MHz. Three thoughts hold the
+levers: `thoughts/20261203_tick_and_wakeup_cost.md`, `thoughts/20261203_console_output_cost.md`,
+`thoughts/20261203_exec_and_shell_command_cost.md`. The root decision between the two shapes
+(by the rule the initramfs, by 44 KB and 0.46 s; the ext2 root boots 5-10 s faster and keeps the
+third criterion as written) is the maintainer's at the item's close-out; if the initramfs wins,
+this initiative's third criterion and the installer's second get a dated revision then.

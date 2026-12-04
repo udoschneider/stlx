@@ -442,3 +442,105 @@ single-digit scancodes go as `0x02`..`0x09`), waits for the shell's output on sc
 polls (the shell writes to the screen only), and keeps one PNG per command; it waits for the PNG
 file, not for Hatari's "screen dump saved" line, which is block-buffered into the log. Each
 command ends in `echo ok-"N"` so the output `ok-N` differs from the echoed command line.
+
+## 2026-12-04: Results
+
+Verified with `tools/shell-test.sh` (both variants, all three runs, exit 0; `build/shell-test/`)
+on repo commit `9cad8ce`, kernel patch 0006 unchanged (no kernel change was needed: BusyBox
+needed nothing beyond `PROC_FS`, which was there). Every run typed on the ST keyboard through the
+control socket and read the shell's output off screenshots of the ST screen.
+
+| Run | XIP root (BusyBox in `INITRD.CPI`, partition on `/root`) | ext2 root (BusyBox on the partition, `stlxinit`) |
+| --- | --- | --- |
+| A. Mega STE 16 MHz, prompt, sequence (`ls -l /`, `cat /proc/meminfo`, `dmesg \| head`, `free`, `free`) twice, buddyinfo, status, maps, marker, timings, `vi` | passed, no exec failure | passed, no exec failure |
+| B. the same image again: `cat /root/marker` | `stlx marker written by the shell` | the same |
+| C. stock ST 8 MHz: prompt, timings, `free` | passed | passed |
+
+**Footprint and time**, from the `free`, `/proc/buddyinfo`, `/proc/<pid>/status` and
+`/proc/uptime` output on the screenshots and the init's line in the log (16 MHz unless said):
+
+| Measure | XIP root | ext2 root |
+| --- | --- | --- |
+| BusyBox bFLT: text / data + bss / stack | 233,256 / 46,416 / 16,384 bytes, one 64 KB block per process | the same binary |
+| `INITRD.CPI` | 266,752 bytes (text, links, inittab, nodes) | none |
+| `MemFree` / `MemAvailable` with the shell idle after two sequences | 1424 / **1140 KB** | 1212 / **1096 KB** |
+| `used` (`free`) | 900 KB | 1120 KB |
+| largest free block (`/proc/buddyinfo`, orders 0..10) | 1 MB (`1 0 0 2 0 0 1 0 1 0 0`) | 1 MB (`0 0 1 1 1 0 0 0 1 0 0`) |
+| hush: `Mem:` (data block and heap) / `Shared:` (text) | 85,620 / 233,516 bytes | 85,620 / 233,516 bytes |
+| init: `Mem:` / `Shared:` | BusyBox init 89,716 / 233,516 | `stlxinit` 48,408 / 41,004 |
+| exec failures over two sequences (`ENOMEM`, `can't`, `re-execute`, loader errors) | 0 | 0 |
+| boot to init, 16 MHz / 8 MHz ST | 13.2 s / 23.5 s | 8.1 s / 13.7 s |
+| one exec (`cat`, nothing drawn), 16 / 8 MHz | 1.24 / 2.70 s | 1.21 / 2.57 s |
+| prompt to the output of `ls -l /` plus one exec, 16 / 8 MHz | 5.40 / **12.28 s** | 5.74 / **12.74 s** |
+| `free` at 8 MHz, `MemAvailable` | 1148 KB | 1100 KB |
+
+`Mem:` is the same on both roots because no-MMU `/proc/<pid>/status` puts file-backed text
+under `Shared:` whether it was copied or mapped; `free`'s `used` shows the copies: 220 KB more on
+ext2 (hush's text, `stlxinit`'s text and block, minus BusyBox init's block). The initrd's 260 KB
+of ramfs pages are not `MemAvailable` on the XIP root (unevictable), which is why the two
+`MemAvailable` numbers are close although `MemFree` differs by 212 KB.
+
+**The root decision by the rule of adversarial 3**: no variant disqualified (no exec failure in
+two sequences at 16 MHz on either); `MemAvailable` XIP 1140 KB against ext2 1096 KB, a 44 KB
+difference inside the 100 KB tie band; the tie-breaker, prompt-to-`ls` on the 8 MHz ST, 12.28 s
+against 12.74 s. **By the rule, the XIP root wins**, by 44 KB and 0.46 s (3.7 %). What the rule
+did not weigh: the initramfs costs 5.1 s of boot at 16 MHz and 9.8 s at 8 MHz (unpacking 260 KB
+plus the loader's copy), and it moves the root off the ACSI partition, which the initiative's
+third criterion and the installer's second name. The maintainer decides at close-out whether the
+rule stands or the margin is noise and the ext2 root is the design; the rewording of the
+initiative and the installer waits for that.
+
+**Where the time goes**, bracketed with `/proc/stat` (USER_HZ ticks) around single commands on
+the XIP root at 16 MHz, then profiled with Hatari (`profile on` at `ksys_sync`, `profile cycles`
+at `sys_chdir`, aggregated per `System.map` symbol; scripts in `build/shell-test/xip/prof/`):
+
+| Command | Added over the bare bracket | User time |
+| --- | --- | --- |
+| one exec, nothing drawn (`cat /proc/uptime > /dev/null`) | 0.74 s | 0.10 s |
+| five `echo a > /dev/null` (builtins, no fork) | 0.34 s | |
+| one 78-character line drawn | 0.50 s | |
+| `ls -l / > /dev/null` | 1.64 s | 0.56 s |
+| `ls -l /` drawn (eleven lines) | 5.48 s | |
+
+Eight 78-character `echo` lines drawn: **2.74 s, 43.8M cycles, 0.34 s a line**: `memmove` +
+`mono_copyarea` + `bit_bmove` 8.8M (20 %: fbcon's `SCROLL_MOVE` is `fbcon_redraw_blit`, a cell
+compare that hands the driver one `bmove` per run of equal cells, 16 scan lines high, so a
+scroll is 1048 small `memmove`s and the driver's one-move path is never reached),
+`fbcon_redraw_blit` + `bit_putcs` + imageblit 4M (9 %), user space 6.7M (15 %, hush's parser:
+0.8M cycles a line), `do_con_write` and the tty layer 2.3M (5 %, 2000 cycles a character), the
+tick about 11M (25 %), the rest spread. The console item's "+0.88 s for the boot log" measured a
+replay (the VT fills its cell buffer at `con_init`, fbcon draws it once at takeover), not live
+drawing. Both costs are their own thoughts: `thoughts/20261203_console_output_cost.md` (the
+profile and three levers) and `thoughts/20261203_exec_and_shell_command_cost.md` (0.74 s an exec
+on both roots, so not the text copy; 140 relocations, so not relocation).
+
+**Found on the way, now recorded:**
+
+1. *A kernel message drawn while a key arrives loses the key* (console item's 1.3 ms limit), and
+   `random: crng init done` is fed by the first keystrokes: both inits set the console log level
+   to 4. Lesson: `project/lessons.md` § "A printk drawn on the screen console while a key arrives".
+2. *debugfs's `mknod` takes a name, not a path*: the ACSI item's `mknod dev/console` had made a
+   root entry called `dev/console`. Lesson: `project/lessons.md` § "debugfs's mknod takes a name".
+3. *Hatari's stdout is block-buffered into the log*, and a one-character key event is a character:
+   `project/lessons.md` § "Hatari's stdout is block-buffered".
+4. *BusyBox's kconfig resets a `KCONFIG_ALLCONFIG` fragment*: `project/lessons.md`
+   § "BusyBox's kconfig ignores most of a KCONFIG_ALLCONFIG fragment".
+5. *The text copy and the in-place mapping, and `Shared:` in status*: `project/lessons.md`
+   § "On no-MMU, a flat binary's text is copied per process".
+6. *Console drawing must be measured live*: `project/lessons.md` § "Measure console drawing on lines fbcon draws live".
+7. hush without `FEATURE_EDITING` prints `cwd # ` and ignores `PS1`; `/etc/profile` is read
+   (`HOME` is `/root`). BusyBox init's `starting pid` lines go to the new tty, so one appears on
+   the screen above the banner.
+
+**Spawn-outs** (written with these results):
+
+- `project/lessons.md`: the six lessons above.
+- `thoughts/20261203_console_output_cost.md`, `thoughts/20261203_exec_and_shell_command_cost.md`,
+  `thoughts/20261203_german_keymap.md` (at promotion).
+- The initiative (`backlog/20261203_atari_st_nommu_linux.md`): the shell's resident size and the
+  two drawing and exec numbers in a dated section, closing the RAM side of its open question.
+  Operational knowledge is in `README.md` ("The shell"), `docker/README.md` and the script
+  headers; no `project/reference/` doc.
+
+Commits: `286d2df` build, roots, image nodes; `da0ca1f` the shell test and the inits' log level;
+`9cad8ce` README, lessons, thoughts, decisions, 16 KB stack.
