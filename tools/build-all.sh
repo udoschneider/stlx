@@ -1,0 +1,136 @@
+#!/bin/bash
+# The one-command build: from a clean checkout to a release directory with
+# everything a user copies onto a TOS medium, and a disk image for SD cards.
+#
+# Usage: tools/build-all.sh [-o DIR]       default build/release
+#
+# Runs, in order, and stops at the first failure (exit status 1, the failing
+# step named): tools/fetch-kernel.sh (the base at BASE plus kernel/patches),
+# tools/kbuild.sh (the kernel), tools/ttpbuild.sh (LINUX.TTP),
+# tools/userbuild.sh (stlxinit, acsipart and the rest), tools/busybox-build.sh
+# twice (the shell's BusyBox and the installer's, userland/busybox-install.frag),
+# tools/mkroot.sh -t (the ext2 root and ROOT.TGZ), tools/mkroot.sh -i
+# (INSTALL.CPI), README.TXT, and tools/mkacsi-image.sh for disk.img. Nothing
+# is compiled by hand; the container image is built on the first run and the
+# toolchain volume must exist (docker/README.md), which is the one manual step.
+#
+# The release directory holds
+#   LINUX.TTP     the TOS-side loader
+#   VMLINUX.BIN   the kernel
+#   INSTALL.CPI   the install initramfs (initrd=INSTALL.CPI)
+#   ROOT.TGZ      the ext2 root, which the installer unpacks onto the partition
+#   README.TXT    the install steps, in TOS terms, CR LF line ends
+#   disk.img      an ACSI image with these files on a FAT partition and the
+#                 root already installed on an LNX partition: write it to an
+#                 SD card for ACSI2STM / UltraSatan and boot, no installer
+#                 needed; the straight path when a PC is at hand
+# plus a sizes.txt with every file's size. The staging directories stay in
+# build/ (build/release-root, build/release-install).
+# See project/workflow, the installer item (the initiative's fourth criterion).
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+out=$here/build/release
+while getopts "o:h" opt; do
+  case $opt in
+    o) out=$OPTARG ;;
+    h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
+    *) exit 2 ;;
+  esac
+done
+mkdir -p "$out" || exit 2
+out=$(cd "$out" && pwd)
+log=$out/build.log
+: > "$log"
+
+step() { # name, command...
+  local name=$1; shift
+  printf '== %s\n' "$name"
+  if ! "$@" >> "$log" 2>&1; then
+    echo "build-all: step '$name' failed; the log is $log, its tail:" >&2
+    tail -n 20 "$log" >&2
+    exit 1
+  fi
+}
+
+step "fetch the kernel base and apply the patches" "$here/tools/fetch-kernel.sh"
+step "kernel" "$here/tools/kbuild.sh"
+step "loader" "$here/tools/ttpbuild.sh"
+step "user space" "$here/tools/userbuild.sh"
+step "BusyBox for the shell" "$here/tools/busybox-build.sh"
+step "BusyBox for the installer" "$here/tools/busybox-build.sh" -f "$here/userland/busybox-install.frag" -o "$here/build/busybox-install"
+step "the ext2 root and ROOT.TGZ" "$here/tools/mkroot.sh" -t "$here/build/release-root"
+step "the install initramfs" "$here/tools/mkroot.sh" -i "$here/build/release-install"
+
+rm -f "$out"/LINUX.TTP "$out"/VMLINUX.BIN "$out"/INSTALL.CPI "$out"/ROOT.TGZ "$out"/README.TXT "$out"/disk.img "$out"/sizes.txt
+cp "$here/build/loader/LINUX.TTP" "$out/LINUX.TTP" &&
+cp "$here/build/kbuild-st/vmlinux.bin" "$out/VMLINUX.BIN" &&
+cp "$here/build/release-install/INSTALL.CPI" "$out/INSTALL.CPI" &&
+cp "$here/build/release-root/ROOT.TGZ" "$out/ROOT.TGZ" || { echo "build-all: copying the files failed" >&2; exit 1; }
+
+# README.TXT: what the user does on the ST, in TOS terms; CR LF for TOS editors
+sed 's/$/\r/' > "$out/README.TXT" <<'TXT'
+stlx: Linux on an Atari ST, STE or Mega STE without an MMU
+=========================================================
+
+What you need: a machine with 4 MB of RAM and a monochrome monitor, a hard
+disk (or an ACSI2STM / UltraSatan with a card) with an Atari partition table,
+and a TOS partitioning tool (CHZPart, HDDRIVER, ICD) if the disk has no free
+partition yet.
+
+A. Prepare the disk with TOS tools
+   1. Make a partition for Linux with your partitioning tool and give it the
+      id LNX (or RAW). 8 MB is plenty; the installer accepts any size from
+      2 MB. The installer writes only this partition; it never touches a
+      GEM or BGM one.
+   2. The TOS partition you install from must be 8 MB or larger (Linux reads
+      it as FAT16 only from that size). Copy LINUX.TTP, VMLINUX.BIN,
+      INSTALL.CPI and ROOT.TGZ into one folder on it, by floppy, card
+      reader or network, whatever TOS reads.
+
+B. Install
+   3. From the desktop, open LINUX.TTP (double-click; TOS asks for
+      parameters) and type
+
+        kernel=VMLINUX.BIN initrd=INSTALL.CPI -- console=tty0
+
+      On a Mega STE add "cpu=16 cache=on" before the "--".
+   4. The kernel boots and the installer lists the disk's partitions with
+      their numbers, ids and sizes. Type the number of the LNX partition.
+      It refuses any partition whose id is not LNX or RAW, and asks before
+      writing over a partition that already holds something.
+   5. It counts down from 5, formats the partition as ext2, unpacks
+      ROOT.TGZ, writes the marker /etc/stlx-installed last and checks the
+      result. Do not switch off until it says it is safe. On an error it
+      says why and leaves you in a shell; nothing outside the chosen
+      partition is changed at any point.
+   6. Press Return to reboot into TOS.
+
+C. Boot Linux
+   7. Open LINUX.TTP again with
+
+        kernel=VMLINUX.BIN -- console=tty0 root=/dev/acsi0p2 rw rdinit=/none init=/init
+
+      where acsi0p2 is the partition from step 4 (acsi0 = the first ACSI
+      device, p2 = the second partition). After 8 to 15 s a shell prompt
+      appears; poweroff and reboot work from it.
+
+D. SD cards (ACSI2STM, UltraSatan), with a PC at hand
+   Write disk.img to the card instead (dd, or any raw image writer): it
+   holds a TOS partition with these files and the installed Linux root on
+   a second partition. Boot the ST from it, open LINUX.TTP as in step 7.
+
+If the TOS partition does not mount, it is probably smaller than 8 MB.
+Sources, build scripts and the design record: the stlx repository.
+TXT
+
+# disk.img: the TOS partition holds the release files; the root partition
+# holds the installed root, with the marker a real install writes
+boot=$here/build/release-boot
+rm -rf "$boot" && mkdir -p "$boot" || exit 1
+cp "$out/LINUX.TTP" "$out/VMLINUX.BIN" "$out/INSTALL.CPI" "$out/ROOT.TGZ" "$out/README.TXT" "$boot/" || exit 1
+mkdir -p "$here/build/release-root/root/etc"
+echo "stlx root written into disk.img by tools/build-all.sh" > "$here/build/release-root/root/etc/stlx-installed"
+step "disk.img" "$here/tools/mkacsi-image.sh" -b 8 -r 8 -n "$here/build/release-root/nodes" "$out/disk.img" "$boot" "$here/build/release-root/root"
+
+(cd "$out" && ls -l LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT disk.img | awk '{printf "%-12s %10d bytes\n", $NF, $5}') | tee "$out/sizes.txt"
+echo "== release in $out"

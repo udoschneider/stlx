@@ -24,6 +24,9 @@ Everything compiles inside a container (`docker/`, podman or docker). The
 first build also builds the container image.
 
 ```sh
+tools/build-all.sh         # all of the below, in order, into build/release/:
+                           # LINUX.TTP, VMLINUX.BIN, INSTALL.CPI, ROOT.TGZ,
+                           # README.TXT and disk.img; stops at the first failure
 tools/fetch-kernel.sh      # clone the base at BASE, apply kernel/patches
 tools/kbuild.sh            # kernel + first initramfs -> build/kbuild-st/vmlinux.bin
 tools/ttpbuild.sh          # the TOS-side loader -> build/loader/LINUX.TTP
@@ -41,10 +44,15 @@ tools/fbcon-test.sh        # the console: boot with console=tty0, type on the
                            # check the screenshot and the echoed line
 tools/busybox-build.sh     # BusyBox (hush and the applets in userland/busybox.frag)
                            # -> build/busybox/busybox, a bFLT; prints its sizes
-tools/mkroot.sh            # the root for the shell, as an initramfs (-x) or as
-                           # the content of the ext2 partition (-e)
+tools/mkroot.sh            # the root for the shell: the ext2 partition's
+                           # content (-e), the same plus ROOT.TGZ (-t), the
+                           # install initramfs INSTALL.CPI (-i), or the
+                           # initramfs root (-x, the measured alternative)
 tools/shell-test.sh        # the shell: boot from an ACSI image, type commands,
                            # read their output off screenshots, at 16 and 8 MHz
+tools/install-test.sh      # the installer: install onto a blank LNX partition,
+                           # boot the result twice, the interactive path, every
+                           # refusal, an XGM chain; one exit code per case
 ```
 
 Both boot scripts take `-s shot.png` for a screenshot of the ST screen;
@@ -114,13 +122,49 @@ mapped in place and shared when it comes from the initramfs, so
   `userland/stlxinit.c`, a small init that mounts `/proc`, starts the shell on
   `/dev/tty0` and starts it again when it exits (BusyBox init as PID 1 would
   be a third resident copy of the text). Boot with `root=/dev/acsi0p2 rw
-  rdinit=/none init=/init`.
+  rdinit=/none init=/init`. **This is the root the installer writes** (the
+  installer item's decision: 5 s faster to boot at 16 MHz, 10 s at 8 MHz,
+  than reading the initrd through TOS, and the root is the partition); `-t`
+  stages it and packs it as `ROOT.TGZ`. The initramfs shape stays buildable
+  as the measured alternative, no longer tested.
 
 Both inits set the console log level to 4 (`dmesg -n 4`): a kernel message
 drawn on the screen while a key arrives loses the key's byte, and the first
 such message, `random: crng init done`, is fed by the first keystrokes.
 `poweroff` and `reboot` work from the prompt. The decision between the two
 shapes and their numbers are in `project/workflow/`, the BusyBox item.
+
+## Installing on a machine
+
+The disk layout is TOS's business, the installer's is one partition. With a
+TOS partitioning tool (CHZPart, HDDRIVER, ICD) make a partition typed `LNX`
+(2 MB or more), copy `LINUX.TTP`, `VMLINUX.BIN`, `INSTALL.CPI` and
+`ROOT.TGZ` from `build/release/` onto a TOS partition of 8 MB or more (the
+size from which Linux reads it as FAT16), and start the loader with
+
+    kernel=VMLINUX.BIN initrd=INSTALL.CPI -- console=tty0
+
+The installer (`userland/install.sh`, PID 1 of the install initramfs) lists
+every ACSI disk's partitions as the kernel numbers them, with id, size and
+what the first blocks hold, asks for the target, refuses anything whose id
+is not `LNX` or `RAW` (a `force` on the command line cannot override that),
+anything running past the device and any table on which it and the kernel
+disagree, asks before writing over an existing filesystem, counts down 5 s,
+then `mkfs.ext2 -L stlxroot`, `gunzip -c ROOT.TGZ | tar -x`, `install.log`,
+sync, and `/etc/stlx-installed` last, so a root without the marker is an
+interrupted install, which it offers to redo. It mounts again read-only and
+checks `/init` and the marker before saying "done". On an error it says why
+and drops to a shell; it never writes outside the target partition, and the
+TOS partition is mounted read-only. `install=acsi0p2,force` on the kernel
+command line runs it unattended (the Hatari test). `userland/acsipart.c`
+reads the AHDI root sector the way `block/partitions/atari.c` does (XGM
+chains included, ICD tables untested) and cross-checks every slot against
+`/proc/partitions`, because the kernel without sysfs exposes sizes only.
+`build/release/README.TXT` has the same steps in TOS terms; `disk.img` is
+the SD-card path with the root already installed.
+
+The kernel reads FAT (`MSDOS_FS`, 8.3 names, codepage 437 and iso8859-1) for
+this: +66 KB of kernel.
 
 ## Root on an ACSI disk
 
@@ -145,9 +189,9 @@ thing twice and checks the file it writes is still there.
 | Path | What |
 |---|---|
 | `BASE` | the kernel commit we build on |
-| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig`, `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c` |
+| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
-| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`) and the BusyBox configuration `busybox.frag` |
+| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
 | `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |
 | `docs/` | `boot-handoff.md`: what the loader hands the kernel |
 | `tools/` | fetch, build and boot scripts |
