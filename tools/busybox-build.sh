@@ -11,6 +11,10 @@
 #   -c        also build a second copy without vi into build/busybox-novi and
 #             print the text size of both (the cost of the editor)
 #   -o DIR    output directory (default build/busybox)
+#   -f FRAG   a second fragment applied after userland/busybox.frag (its lines
+#             win), for a BusyBox with more applets in its own output
+#             directory: tools/build-all.sh builds the installer's with
+#             -f userland/busybox-install.frag -o build/busybox-install
 #
 # The tarball (BusyBox 1.36.1) is downloaded into build/busybox-src/ once and
 # its sha256 checked against the one pinned below (busybox.net's .sha256 file,
@@ -39,9 +43,10 @@ srcdir=$here/build/busybox-src
 out=$here/build/busybox
 stack_kb=16
 compare=
-while getopts "s:co:h" opt; do
+frag=
+while getopts "s:co:f:h" opt; do
   case $opt in
-    s) stack_kb=$OPTARG ;; c) compare=1 ;; o) out=$OPTARG ;;
+    s) stack_kb=$OPTARG ;; c) compare=1 ;; o) out=$OPTARG ;; f) frag=$OPTARG ;;
     h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
     *) exit 2 ;;
   esac
@@ -49,6 +54,7 @@ done
 image=${STLX_IMAGE:-stlx-build}
 cross=${CROSS_COMPILE:-m68k-atarist-uclinux-uclibc-}
 jobs=${JOBS:-$(nproc)}
+mkdir -p "$out" && out=$(cd "$out" && pwd)   # absolute: podman takes a relative path for a volume name
 
 # the source: its own directory under build/, nothing else in it
 tarball=$srcdir/busybox-$ver.tar.bz2
@@ -113,9 +119,15 @@ build() { # output dir, extra fragment lines, "check" to verify every fragment l
     '
 }
 
-build "$out" "" check
+extra=
+if [ -n "$frag" ]; then
+  [ -f "$frag" ] || { echo "no fragment $frag" >&2; exit 2; }
+  extra=$(cat "$frag")
+fi
+build "$out" "$extra" check
 if [ -n "$compare" ]; then
-  build "$out-novi" "# CONFIG_VI is not set"
+  build "$out-novi" "$extra
+# CONFIG_VI is not set"
 fi
 
 report() { # dir, label -> prints the lines, sets r_text and r_block
@@ -133,7 +145,7 @@ report() { # dir, label -> prints the lines, sets r_text and r_block
   r_text=$text r_block=$block
 }
 {
-report "$out" "busybox"
+report "$out" "${frag:+installer }busybox"
 text=$r_text block=$r_block
 if [ -n "$compare" ]; then
   report "$out-novi" "busybox without vi"

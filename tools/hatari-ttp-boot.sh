@@ -14,7 +14,8 @@
 #   -I IMAGE  boot from this prepared ACSI image (tools/mkacsi-image.sh),
 #             which already holds LINUX.TTP, VMLINUX.BIN and the EMUDESK.INF
 #             autostart; nothing is copied into it, so two runs against the
-#             same image see each other's writes
+#             same image see each other's writes; with -i, the initrd's
+#             base name is what the loader is told to load from the image
 #   -R        require the root filesystem to mount: exit 6 unless the kernel
 #             printed "VFS: Mounted root"
 #   -e TEXT   require TEXT in the log (a line from init, say): exit 7 if absent
@@ -116,7 +117,7 @@ if [ -z "$image" ]; then
     args="$args initrd=INITRD.CPI"
   fi
 elif [ -n "$initrd" ]; then
-  args="$args initrd=INITRD.CPI"   # expected inside the image
+  args="$args initrd=$(basename "$initrd")"   # expected inside the image
 fi
 [ -z "$opts" ] || args="$args $opts"
 args="$args -- $cmdline"
@@ -210,7 +211,7 @@ if [ -n "$expect" ]; then
 fi
 
 if grep -q "Linux version" "$log"; then
-  grep -E "Linux version|atarist:|Kernel command line|stlx init:|stlx rootinit:|Memory:|Kernel panic|MemTotal|MemFree|initrd|Unpacking|acsi|AHDI|VFS:|EXT2-fs|rdinit" "$log" |
+  grep -E "Linux version|atarist:|Kernel command line|stlx init:|stlx rootinit:|stlx install:|Memory:|Kernel panic|MemTotal|MemFree|initrd|Unpacking|acsi|AHDI|VFS:|EXT2-fs|FAT-fs|rdinit" "$log" |
     grep -v "^LINUX\.TTP:"
   if grep -q "Kernel panic" "$log"; then
     echo "kernel panicked; log tail:" >&2
