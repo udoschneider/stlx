@@ -5,7 +5,7 @@ band: mvp
 summary: |
   One command turns `build/release/` into `stlx-<version>.zip` (the installer files, unpacked on
   the TOS side) plus a per-disk set for 720 KB floppies as ARJ volumes with UNARJ.TTP on disk 1,
-  optionally as MSA/ST images; verified by extracting both in Hatari. Spanned ZIP was rejected.
+  and as MSA/ST images; verified by extracting both in Hatari. Spanned ZIP was rejected.
 ---
 
 # Distribution: a versioned zip and a 720 KB floppy set of the installer files
@@ -14,6 +14,7 @@ summary: |
 | ------- | ---------- |
 | Thought | 2026-12-04 |
 | Backlog | 2026-12-04 |
+| Active  | 2026-12-04 |
 
 ## 2026-12-04: Initial thought
 
@@ -122,6 +123,13 @@ transport anyone uses.
 - **The fallback is part of the item, not an escape hatch.** If UNARJ fails the Hatari check,
   the per-disk set becomes bin-packed standalone zips (first-fit decreasing), the check runs with
   STZip 2.6 instead, and the spike log stays in this file as the reason.
+
+## 2026-12-04: Activated
+
+Moved to `active/` the same day. The five acceptance criteria and the out-of-scope list were
+displayed and confirmed unchanged (the maintainer checked that `disk.img` is not among the six
+files: it is the Hatari ACSI image, PC-side only). Implementation is not started with this move;
+the first task when it starts is the UNARJ spike (criterion 3) before any packaging code.
 
 ## Acceptance criteria
 
