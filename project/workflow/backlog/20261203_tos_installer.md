@@ -30,7 +30,7 @@ Design notes:
 
 ## 2026-12-04: The root shape is decided here
 
-`active/20261203_busybox_userland.md` built the shell's root in two shapes and left the choice
+`completed/20261204_busybox_userland.md` built the shell's root in two shapes and left the choice
 to this item: BusyBox in an `INITRD.CPI` on the FAT partition (text mapped in place and shared,
 BusyBox init with an inittab, the ACSI partition mounted on `/root`; `MemAvailable` 1140 KB,
 boot to init 13.2 s at 16 MHz) or BusyBox on the ext2 partition (text copied per process,

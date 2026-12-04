@@ -16,7 +16,7 @@ summary: |
 
 ## 2026-12-03: Seeded from the BusyBox item's profile
 
-`active/20261203_busybox_userland.md` measured, with `/proc/stat` brackets and Hatari's profiler
+`completed/20261204_busybox_userland.md` measured, with `/proc/stat` brackets and Hatari's profiler
 (`profile on` at `ksys_sync`, `profile cycles` at `sys_chdir`, aggregated per `System.map`
 symbol), eight 78-character `echo` lines written by hush to `/dev/tty0` on the Mega STE at
 16 MHz: **2.74 s, 43.8M cycles, 0.34 s per line**; `ls -l /` (eleven lines) costs 3.8 s of
@@ -60,7 +60,7 @@ base (the console item ruled it out: `yres_virtual` cannot exceed the 32 KB).
 
 ## References
 
-- `active/20261203_busybox_userland.md` ("Results": the brackets, the profile, the per-function table).
+- `completed/20261204_busybox_userland.md` ("Results": the brackets, the profile, the per-function table).
 - `completed/20261203_fbcon_st_console.md` ("Decisions": `SCROLL_MOVE` chosen for the one-`memmove`
   scroll that this profile shows is not what fbcon does; "Results": the +0.88 s that measured a
   replay, not drawing).

@@ -12,6 +12,7 @@ depends_on: [fbcon_st_console, acsi_host_driver]
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
 | Active  | 2026-12-03 |
+| Completed | 2026-12-04 |
 
 ## 2026-12-03: Seeded at the fbcon item's promotion
 
@@ -562,3 +563,41 @@ on both roots, so not the text copy; 140 relocations, so not relocation).
 
 Commits: `286d2df` build, roots, image nodes; `da0ca1f` the shell test and the inits' log level;
 `9cad8ce` README, lessons, thoughts, decisions, 16 KB stack.
+
+## 2026-12-04: Close-out
+
+Acceptance criteria walked against the full run of `tools/shell-test.sh` on repo commit `9cad8ce`
+(both roots, runs A, B and C, exit 0; `build/shell-test/final.out`, per-variant `results.txt`),
+with no code change since; the older checks (`tools/acsi-root-test.sh -o "cpu=16 cache=on"`,
+`tools/fbcon-test.sh -q`, `tools/hatari-ttp-boot.sh`, `tools/hatari-boot.sh`) re-run after the
+image tool change, all exit 0.
+
+1. `tools/busybox-build.sh` from the checksummed tarball, no `Load-to-Ram`, sizes with and
+   without `vi`, data + bss + stack and the stack chosen, failing on a mismatch: **verified**
+   (`-c`: text 233,256 / 215,336, `Flags: 0x2 (Has-PIC-GOT)`, stack 16,384; the checksum and
+   flag checks are the script's first and last `exit 1`).
+2. hush prompt and the output of `ls -l /` and `free`, typed through the control socket, on
+   screenshots at 16 MHz and on the 8 MHz ST from an ACSI image; the marker present after the
+   reboot: **verified**, on both roots (runs A, B, C).
+3. The sequence twice without an exec failure on the winning root: **verified**, zero failures on
+   both roots.
+4. The numbers per variant, the rule's verdict recorded, the choice deferred to the installer
+   item with both shapes buildable and tested, the initiative's dated section: **verified under
+   the criteria revision of 2026-12-04** ("Results", the initiative's "BusyBox shell on the
+   console" section, `backlog/20261203_tos_installer.md`'s "The root shape is decided here").
+5. `tools/shell-test.sh` with distinct exit codes: **verified**, codes 1-6 in its header, 0 on the run.
+
+Out of scope, confirmed not drifted into: the German keymap (`thoughts/20261203_german_keymap.md`),
+hush line editing (off), the tick and wakeup work (both thoughts untouched), networking, a
+thread-free uClibc (its 32 KB per process reported, not fixed), nugget's `ls` patch, applets
+beyond decision 1 (26), `coninit`, `rootinit`, `init.S` and their tests (unchanged, passing),
+the initiative's and the installer's wording (the installer item's, when it decides), the real
+Mega STE run (the initiative's acceptance run).
+
+**Intervention level: none.** The maintainer answered the sparring, promotion, activation and
+root-shape questions and approved the close-out; the detours (debugfs's name-not-path `mknod`,
+Hatari's buffered stdout and one-character key events, the entropy printk that ate a Shift,
+BusyBox's kconfig resetting the fragment, the cost of drawing a line) were found and fixed from
+the logs, the screenshots and the profiler. Recorded in `project/instrumentation/closeouts.csv`.
+
+Spawn-outs are listed in the "Results" section and were written before this move.

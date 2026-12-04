@@ -16,7 +16,7 @@ summary: |
 ## 2026-12-03: Seeded at the BusyBox item's promotion
 
 The console item (`completed/20261203_fbcon_st_console.md`) accepted the kernel's US keymap and
-left the German layout to user space; the BusyBox item (`active/20261203_busybox_userland.md`)
+left the German layout to user space; the BusyBox item (`completed/20261204_busybox_userland.md`)
 kept it out of its applet set. What it takes, found while sparring that item:
 
 - IKBD scancodes are physical positions, so the keycode table in `atarist_kbd.c` is the same on a

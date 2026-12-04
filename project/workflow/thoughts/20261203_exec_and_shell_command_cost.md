@@ -15,7 +15,7 @@ summary: |
 
 ## 2026-12-03: Seeded from the BusyBox item's measurements
 
-`active/20261203_busybox_userland.md` bracketed commands with `grep -E "^cpu |ctxt" /proc/stat`
+`completed/20261204_busybox_userland.md` bracketed commands with `grep -E "^cpu |ctxt" /proc/stat`
 at both ends on the Mega STE at 16 MHz (USER_HZ ticks, 10 ms):
 
 | Command between the brackets | Added over the bare bracket | Of which user time |
@@ -45,7 +45,7 @@ the usability floor or the 8 MHz ST can be one too.
 
 ## References
 
-- `active/20261203_busybox_userland.md` ("Results", the bracket table and the two root shapes).
+- `completed/20261204_busybox_userland.md` ("Results", the bracket table and the two root shapes).
 - Kernel: `fs/binfmt_flat.c` (`load_flat_file`), `mm/nommu.c` (`do_mmap_private`), `fs/exec.c`,
   `kernel/fork.c` (`vfork` is `clone` with `CLONE_VFORK` on no-MMU).
 - BusyBox 1.36.1 `shell/hush.c` (`re_execute_shell`, `run_pipe`), uClibc-ng `libc/misc/internals/__uClibc_main.c`.
