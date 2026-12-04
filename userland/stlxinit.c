@@ -18,7 +18,7 @@
  * Every line it writes starts with "stlx init:" for tools/shell-test.sh.
  * Built as a bFLT binary with uClibc-ng by tools/userbuild.sh.
  *
- * See project/workflow/active/20261203_busybox_userland.md, adversarial 1.
+ * See project/workflow/completed/20261204_busybox_userland.md, adversarial 1.
  */
 #include <errno.h>
 #include <fcntl.h>

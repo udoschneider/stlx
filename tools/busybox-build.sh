@@ -30,7 +30,7 @@
 #                          1440 KB MemAvailable the console item measured:
 #                          whether an ext2 root, where the text is copied
 #                          per process, can run "dmesg | head" at all
-#                          (project/workflow/active/20261203_busybox_userland.md)
+#                          (project/workflow/completed/20261204_busybox_userland.md)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 ver=1.36.1

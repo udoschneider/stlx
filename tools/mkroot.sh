@@ -23,7 +23,7 @@
 #
 # The cpio is written by the kernel build's usr/gen_init_cpio from a list, the
 # way the built-in initramfs is (initramfs/initramfs.list.in).
-# See project/workflow/active/20261203_busybox_userland.md.
+# See project/workflow/completed/20261204_busybox_userland.md.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 mode=

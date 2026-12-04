@@ -2,7 +2,7 @@
 # tools/busybox-build.sh on top of "allnoconfig" (KCONFIG_ALLCONFIG), so
 # every applet below is a deliberate line and nothing is on by default.
 #
-# Why this set: project/workflow/active/20261203_busybox_userland.md, decision 1.
+# Why this set: project/workflow/completed/20261204_busybox_userland.md, decision 1.
 # hush is the only shell BusyBox offers without an MMU (SH_IS_ASH depends on
 # !NOMMU). The applets are the "look around" set plus the editing tools the
 # maintainer asked for (grep, head, tail, more, vi). Every byte of text is
