@@ -335,6 +335,22 @@ decisions restated with numbers, the build script and fragment with the ext2 pap
 root staging, the shell on a screenshot at 16 and 8 MHz, the footprint and timing numbers into
 this item and the initiative, and `tools/shell-test.sh`.
 
+## 2026-12-04: Criteria revision
+
+The rule of adversarial 3 produced a verdict (the initramfs root, by 44 KB of `MemAvailable` and
+0.46 s of `ls` at 8 MHz) that the maintainer judged noise against what the rule had not weighed:
+5-10 s of boot for the initramfs, and the initiative's "root on an ACSI partition". Decision at
+close-out: **both shapes stay first-class and the installer item picks**, since what the installer
+writes to the disk is where the choice has consequences. `tools/mkroot.sh -x` and `-e` both stay,
+`tools/shell-test.sh` tests both, and `backlog/20261203_tos_installer.md` gains the dependency on
+this item and the question.
+
+**Criterion 4 updated to:** "... the written rule's verdict is recorded, and the choice between
+the two shapes is deferred to the installer item, both staying buildable and tested; ..."
+
+**Out of scope updated:** the rewording of the initiative's third criterion and the installer's
+second is the installer item's, when it decides.
+
 ## Acceptance criteria
 
 - `tools/busybox-build.sh` builds BusyBox 1.36.1 (hush; the applet set of decision 1) from a
@@ -354,9 +370,11 @@ this item and the initiative, and `tools/shell-test.sh`.
   arithmetic): bFLT text, data + bss + stack, the stack size and how it was chosen, heap
   high-water after the sequence, initrd bytes, `MemFree` / `MemAvailable` and `/proc/buddyinfo`
   after the sequence, boot-to-prompt at 16 and 8 MHz with and without the initrd, and
-  prompt-to-`ls` at 8 MHz; the root decision follows the written rule (exec failure disqualifies,
-  larger `MemAvailable` wins, 8 MHz `ls` time breaks a tie within 100 KB); the initiative's RAM
-  question gets a dated section with the numbers.
+  prompt-to-`ls` at 8 MHz; the written rule's verdict (exec failure disqualifies, larger
+  `MemAvailable` wins, 8 MHz `ls` time breaks a tie within 100 KB) is recorded, and the choice
+  between the two shapes is deferred to `backlog/20261203_tos_installer.md`, both staying
+  buildable (`tools/mkroot.sh -x` / `-e`) and tested; the initiative's RAM question gets a
+  dated section with the numbers.
 - `tools/shell-test.sh` runs the two checks above with distinct exit codes, failing on a blank or
   TOS-only screen, a missing prompt, missing command output, an exec failure or a lost marker file.
 
@@ -367,8 +385,8 @@ this item and the initiative, and `tools/shell-test.sh`.
   `thoughts/20261203_hz25_alternate_timer_c_ticks.md`.
 - Networking, a thread-free uClibc rebuild, nugget's `ls` patch, any applet beyond decision 1.
 - Changing or removing `coninit`, `rootinit`, `init.S` or their tests.
-- Rewording the initiative's third criterion and the installer's second unless the XIP root wins;
-  then a dated section in each, from this item's close-out.
+- Rewording the initiative's third criterion and the installer's second: the installer item
+  decides the root shape and rewords then.
 - The real Mega STE run: the initiative's acceptance run
   (`backlog/20261203_atari_st_nommu_linux.md`, open questions).
 

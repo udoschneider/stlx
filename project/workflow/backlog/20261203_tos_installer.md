@@ -2,7 +2,7 @@
 type: code
 priority: Must Have
 band: mvp
-depends_on: [ttp_kernel_loader, acsi_host_driver]
+depends_on: [ttp_kernel_loader, acsi_host_driver, busybox_userland]
 ---
 
 # TOS-side installer: partition an ACSI device and deploy the system
@@ -27,6 +27,18 @@ Design notes:
 - Reference for partitioning on the ST side: CHZPart (`<vault_root>/wiki/CHZPart.md`), EmuTOS's
   partition code, the Atari AHDI partition layout documentation.
 - A Linux-based install disk is the alternative once Linux itself is reliable; not this item.
+
+## 2026-12-04: The root shape is decided here
+
+`active/20261203_busybox_userland.md` built the shell's root in two shapes and left the choice
+to this item: BusyBox in an `INITRD.CPI` on the FAT partition (text mapped in place and shared,
+BusyBox init with an inittab, the ACSI partition mounted on `/root`; `MemAvailable` 1140 KB,
+boot to init 13.2 s at 16 MHz) or BusyBox on the ext2 partition (text copied per process,
+`userland/stlxinit.c` as init; 1096 KB, 8.1 s). `tools/mkroot.sh -x` / `-e` stage them,
+`tools/shell-test.sh` tests both. Whichever this item writes to the disk becomes the design; the
+second criterion below and the initiative's third ("the root filesystem is a partition on an
+ACSI device") are reworded here if the initramfs shape is chosen (the partition then holds what
+persists, mounted on `/root`). Dependency on the BusyBox item added for this.
 
 ## Acceptance criteria
 
