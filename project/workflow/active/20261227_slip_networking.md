@@ -179,3 +179,37 @@ need a small program of its own.
 
 Work stops here for the maintainer's decision, before any tool work. The activation's order of work
 says so, and the initial thought named the choice: trimming, or a separate image.
+
+## 2026-12-27: Correction to step 1: runtime memory was left out (nugget-linux)
+
+The maintainer asked how nugget-linux networks in 4 MB. The section above estimated only code size
+when it asked whether patches would rescue the floor. Its "No", its 814 KB and its "210 KB short"
+are therefore wrong as a bound, and so is its verdict on the shell.
+
+**nugget's networking config is nearly ours** (`macplus_net.config`: INET, CSLIP, perturb order 8,
+Reno), so its kernel carries the same stack. What differs:
+
+- **Runtime levers in its kernel patch:** `min_free_kbytes` 48 instead of 128; a TCP metrics table
+  of 16 slots instead of 8192 (32 KB); rhashtables starting at 4 buckets, not 64; no high-priority
+  worker; no workqueue rescuers.
+- **No block layer** (`# CONFIG_BLOCK is not set`, a romfs root in RAM). Our `block/`, ACSI, ext2,
+  FAT, buffer cache and writeback add up to about 207 KB of symbols.
+- **Programs run in place from the romfs**, and BusyBox is held under 32 KB of private RAM. Ours
+  copies about 270 KB of text per process from ext2, plus a 64 KB data block.
+
+**Measured** with the first four levers in a scratch copy of the kernel (not in `build/linux`),
+`sl0` still not up. The rescuers stay: ours has disk writeback that may need them.
+
+| Kernel | `MemFree` | `MemAvailable` | without the levers |
+| --- | --- | --- | --- |
+| default, no NET | 1640 KB | **1568 KB** | 1336 KB |
+| NET, INET, CSLIP, trimmed | 876 KB | **804 KB** | 580 KB |
+
+Most of the gain is the lower reserve: memory that was free all along but held back. The cost is a
+smaller cushion for allocations that can't wait, such as those in interrupts.
+
+- `shell-test.sh -q` on the networking kernel now **passes on the ext2 root**, the second shell's
+  pipeline included, with 380 KB available after the sequence. The initramfs root still doesn't
+  finish; the cause wasn't looked into.
+- The 1024 KB floor is still missed, by 220 KB. The 234 KB of code deletions estimated above would
+  only just reach it, on an optimistic count and before `sl0` is up.
