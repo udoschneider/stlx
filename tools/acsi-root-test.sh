@@ -11,6 +11,8 @@
 #   -o OPTS   loader options, e.g. "cpu=16 cache=on" to run the Mega STE at
 #             16 MHz (EmuTOS leaves it at 8 MHz; the time the read reports
 #             is emulated machine time, so this matters for the number)
+#   KERNEL=FILE in the environment boots that kernel instead of
+#             build/kbuild-st/vmlinux.bin (a candidate's footprint, say)
 #   -k        keep an existing disk.img instead of making a new one (a third
 #             run, say, or an image prepared by hand)
 #
@@ -34,7 +36,7 @@ while getopts "d:m:c:r:o:kh" opt; do
   esac
 done
 
-kernel=$here/build/kbuild-st/vmlinux.bin
+kernel=${KERNEL:-$here/build/kbuild-st/vmlinux.bin}
 ttp=$here/build/loader/LINUX.TTP
 rootinit=$here/build/userland/rootinit
 for f in "$kernel" "$ttp" "$rootinit"; do

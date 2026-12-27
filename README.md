@@ -50,6 +50,9 @@ tools/mkroot.sh            # the root for the shell: the ext2 partition's
                            # initramfs root (-x, the measured alternative)
 tools/shell-test.sh        # the shell: boot from an ACSI image, type commands,
                            # read their output off screenshots, at 16 and 8 MHz
+tools/serial-test.sh       # the modem port (ttyS0): 64 KB each way between a
+                           # pty on the host and userland/sertest.c in Hatari,
+                           # CRC-32 compared on both ends
 tools/install-test.sh      # the installer: install onto a blank LNX partition,
                            # boot the result twice, the interactive path, every
                            # refusal, an XGM chain; one exit code per case
@@ -193,7 +196,7 @@ thing twice and checks the file it writes is still there.
 | Path | What |
 |---|---|
 | `BASE` | the kernel commit we build on |
-| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c` |
+| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c`, `drivers/tty/serial/atarist_mfp.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
 | `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
 | `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |

@@ -1,0 +1,810 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 16:48:20 +0000
+Subject: [PATCH] m68k: atarist: the MFP USART as ttyS0
+
+The modem port of the ST, STE and Mega STE: a serial_core driver for the
+MC68901's USART, clocked by Timer D, with RTS/DTR on the YM2149's port A
+and CTS on GPIP 2. Register use, the baud table (50-19200, with Linux
+2.2's larger prescalers for 110/134/150) and the control lines follow
+Linux 2.2's drivers/char/atari_MFPser.c; the framework is new.
+
+Every MFP source interrupts at CPU level 6 and the USART holds one byte,
+so the interrupt handlers only move bytes: receive into a 1024-entry ring,
+RTS dropped at three quarters with CRTSCTS, the receive interrupt masked
+in IMRA and the byte left in the USART when the ring is full. A softirq
+(a one-jiffy timer, or at once from a quarter full) feeds the tty, wakes
+writers and releases the flow control; after unmasking it takes the
+waiting byte itself, because the request for it may already have been
+cleared by the interrupt that found the ring full. The tty's throttle
+stops the softirq (UPSTAT_SYNC_FIFO) and the flip buffers are limited to
+8 KB. Errors are counted for TIOCGICOUNT and /proc/tty/driver/atarist_mfp;
+frame errors are read from RSR with every byte, since they raise no
+receive error interrupt.
+
+PORT_ATARIST_MFP is a new port type. vmlinux.bin grows from 1,398,820 to
+1,423,532 bytes (+24.1 KB, serial_core included); MemAvailable in the
+stlx ACSI root's init drops from 1380 to 1352 KB with the port closed.
+---
+ arch/m68k/68000/atarist/config.c    |  11 +
+ arch/m68k/configs/atarist_defconfig |   1 +
+ arch/m68k/include/asm/atarist.h     |  46 ++
+ drivers/tty/serial/Kconfig          |   8 +
+ drivers/tty/serial/Makefile         |   1 +
+ drivers/tty/serial/atarist_mfp.c    | 623 ++++++++++++++++++++++++++++
+ include/uapi/linux/serial_core.h    |   3 +
+ 7 files changed, 693 insertions(+)
+ create mode 100644 drivers/tty/serial/atarist_mfp.c
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index 80598d0bb..9a32fb928 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -22,6 +22,7 @@
+ #include <linux/mm.h>
+ #include <linux/memblock.h>
+ #include <linux/initrd.h>
++#include <linux/platform_device.h>
+ #include <linux/string.h>
+ #include <asm/sections.h>
+ #include <asm/machdep.h>
+@@ -224,6 +225,16 @@ void __init config_BSP(char *command, int len)
+ 	pr_info("Atari ST (68000, no MMU) support, stlx\n");
+ }
+ 
++#ifdef CONFIG_SERIAL_ATARIST_MFP
++/* the modem port, ttyS0: drivers/tty/serial/atarist_mfp.c */
++static int __init atarist_platform_devices(void)
++{
++	return PTR_ERR_OR_ZERO(platform_device_register_simple("atarist-mfp-serial",
++							       -1, NULL, 0));
++}
++arch_initcall(atarist_platform_devices);
++#endif
++
+ /*
+  * The initiative's open question: does it fit in 4 MB? One line with the
+  * numbers that answer it, after everything the kernel allocates at boot.
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+index c496e8449..486c20aac 100644
+--- a/arch/m68k/configs/atarist_defconfig
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -58,6 +58,7 @@ CONFIG_KEYBOARD_ATARIST=y
+ # CONFIG_CONSOLE_TRANSLATIONS is not set
+ # CONFIG_UNIX98_PTYS is not set
+ # CONFIG_LEGACY_PTYS is not set
++CONFIG_SERIAL_ATARIST_MFP=y
+ # CONFIG_HW_RANDOM is not set
+ # CONFIG_DEVMEM is not set
+ # CONFIG_DNOTIFY is not set
+diff --git a/arch/m68k/include/asm/atarist.h b/arch/m68k/include/asm/atarist.h
+index e30d54f76..7faf39b9a 100644
+--- a/arch/m68k/include/asm/atarist.h
++++ b/arch/m68k/include/asm/atarist.h
+@@ -37,6 +37,52 @@
+ #define MFP_TCDR	ST_REG8(MFP_BASE + 0x22)
+ #define MFP_TDDR	ST_REG8(MFP_BASE + 0x24)
+ 
++/* the USART: sync character, control, receiver and transmitter status, data */
++#define MFP_SCR		ST_REG8(MFP_BASE + 0x26)
++#define MFP_UCR		ST_REG8(MFP_BASE + 0x28)
++#define MFP_RSR		ST_REG8(MFP_BASE + 0x2a)
++#define MFP_TSR		ST_REG8(MFP_BASE + 0x2c)
++#define MFP_UDR		ST_REG8(MFP_BASE + 0x2e)
++
++#define MFP_UCR_PARITY_ODD	0x04
++#define MFP_UCR_PARITY_EVEN	0x06
++#define MFP_UCR_ASYNC_1		0x08	/* start/stop: 1 stop bit */
++#define MFP_UCR_ASYNC_2		0x18	/* 2 stop bits */
++#define MFP_UCR_CHSIZE(bits)	((8 - (bits)) << 5)
++#define MFP_UCR_DIV16		0x80	/* clock divided by 16: asynchronous modes */
++
++#define MFP_RSR_RX_ENABLE	0x01
++#define MFP_RSR_BREAK		0x08
++#define MFP_RSR_FRAME_ERR	0x10
++#define MFP_RSR_PARITY_ERR	0x20
++#define MFP_RSR_OVERRUN_ERR	0x40
++#define MFP_RSR_BUFFER_FULL	0x80
++
++#define MFP_TSR_TX_ENABLE	0x01
++#define MFP_TSR_OUT_HIGH	0x04	/* line high (idle) while disabled */
++#define MFP_TSR_BREAK		0x08
++#define MFP_TSR_BUFFER_EMPTY	0x80
++
++/* MFP GPIP bits of the modem port, low active */
++#define MFP_GPIP_DCD		0x02
++#define MFP_GPIP_CTS		0x04
++
++/*
++ * The YM2149 sound chip: register select (and read) at 0xffff8800, write at
++ * 0xffff8802. Its port A (register 14, an output while register 7 bit 6 is
++ * set) carries the floppy side and drive selects and the modem port's RTS
++ * and DTR, both low active. A select followed by a write must not be split
++ * by another user of the chip: interrupts off around the pair.
++ */
++#define PSG_SELECT		ST_REG8(0xffff8800)
++#define PSG_READ		ST_REG8(0xffff8800)
++#define PSG_WRITE		ST_REG8(0xffff8802)
++#define PSG_REG_MIXER		7
++#define PSG_MIXER_PORT_A_OUT	0x40
++#define PSG_REG_PORT_A		14
++#define PSG_PORT_A_RTS		0x08
++#define PSG_PORT_A_DTR		0x10
++
+ /* MFP timer clock: 2.4576 MHz */
+ #define MFP_CLOCK_HZ	2457600
+ 
+diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+index cf7dba473..8078a9709 100644
+--- a/drivers/tty/serial/Kconfig
++++ b/drivers/tty/serial/Kconfig
+@@ -710,6 +710,14 @@ config SERIAL_CORE_CONSOLE
+ config CONSOLE_POLL
+ 	bool
+ 
++config SERIAL_ATARIST_MFP
++	bool "Atari ST MFP serial port (no-MMU ST)"
++	depends on ATARI_ST
++	select SERIAL_CORE
++	help
++	  The modem port of the Atari ST, STE and Mega STE: the USART of the
++	  MC68901 MFP, as ttyS0, with RTS/CTS flow control, 50 to 19200 baud.
++
+ config SERIAL_MCF
+ 	bool "Coldfire serial support"
+ 	depends on COLDFIRE
+diff --git a/drivers/tty/serial/Makefile b/drivers/tty/serial/Makefile
+index bba7b21a4..12e4d9968 100644
+--- a/drivers/tty/serial/Makefile
++++ b/drivers/tty/serial/Makefile
+@@ -50,6 +50,7 @@ obj-$(CONFIG_SERIAL_HS_LPC32XX)		+= lpc32xx_hs.o
+ obj-$(CONFIG_SERIAL_MAX3100)		+= max3100.o
+ obj-$(CONFIG_SERIAL_MAX310X)		+= max310x.o
+ obj-$(CONFIG_SERIAL_MCF)		+= mcf.o
++obj-$(CONFIG_SERIAL_ATARIST_MFP)	+= atarist_mfp.o
+ obj-$(CONFIG_SERIAL_MEN_Z135)		+= men_z135_uart.o
+ obj-$(CONFIG_SERIAL_MILBEAUT_USIO)	+= milbeaut_usio.o
+ obj-$(CONFIG_SERIAL_MESON)		+= meson_uart.o
+diff --git a/drivers/tty/serial/atarist_mfp.c b/drivers/tty/serial/atarist_mfp.c
+new file mode 100644
+index 000000000..605b55e65
+--- /dev/null
++++ b/drivers/tty/serial/atarist_mfp.c
+@@ -0,0 +1,623 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The Atari ST's modem port, ttyS0: the USART of the MC68901 MFP, clocked by
++ * MFP Timer D, with RTS and DTR on the YM2149's port A and CTS on MFP GPIP 2.
++ *
++ * The register use, the baud table and the control lines follow Linux 2.2's
++ * drivers/char/atari_MFPser.c (Roman Hodek, Juergen Orschiedt, GPL): Timer D
++ * runs from 2.4576 MHz and toggles its output, the USART divides by 16, so
++ * the baud rate is 76800 / (prescaler * data). 110, 134 and 150 baud use a
++ * prescaler larger than 4, as there, so an RSVE-style speeder (which keys on
++ * the prescaler-4 values) does not turn them into 38400/57600/115200; the
++ * speeders themselves are not supported. Frame errors do not raise the
++ * receive error interrupt, so the receive path reads RSR with every byte.
++ *
++ * The USART holds one received byte, and at 19200 baud the next one comes
++ * 520 us later, while every MFP source interrupts at CPU level 6 and the
++ * kernel's tick keeps interrupts off for 4-6 ms. So the interrupt handlers
++ * do as little as stlx's keyboard driver does (see stlx project/lessons.md,
++ * "Keep an MFP handler to microseconds"): the receive handler moves bytes
++ * into a ring and returns; nothing that could wake a task (60k cycles on
++ * this kernel) happens at level 6. A softirq feeds the ring to the tty
++ * layer in batches, from a one-jiffy timer armed by the first byte, or at
++ * once when a quarter of the ring is full, and it also does the transmit
++ * wakeups. Flow control is decided in the interrupt, as FreeMiNT's and
++ * HSMODEM's MFP drivers do: with CRTSCTS the handler drops RTS when the ring
++ * is three quarters full, and when the ring is full it masks the receive
++ * interrupt (in IMRA) and leaves the byte in the USART until the softirq
++ * has made room and takes it. On the real machine the peer
++ * overruns the USART then, as it would with any drop; in Hatari, which
++ * delivers the next byte only once the last was read, nothing is lost.
++ * The tty layer's throttle (UPSTAT_SYNC_FIFO) stops the softirq feeding the
++ * tty, so a reader that stops reading ends in the same place.
++ *
++ * Not here: the MFPSPD/RSVE speeders, DCD and RI (the port reports carrier
++ * always), the port as a kernel console.
++ */
++
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/interrupt.h>
++#include <linux/platform_device.h>
++#include <linux/serial.h>
++#include <linux/serial_core.h>
++#include <linux/tty.h>
++#include <linux/tty_flip.h>
++#include <linux/timer.h>
++#include <asm/atarist.h>
++
++#define DRIVER_NAME	"atarist_mfp"
++
++/* IMRA bits of the three USART channels (channels 8-15 are IMRA bits 0-7) */
++#define IMRA_TX		(1 << (MFP_CH_TXEMPTY - 8))
++#define IMRA_RX		((1 << (MFP_CH_RXFULL - 8)) | (1 << (MFP_CH_RXERR - 8)))
++
++/*
++ * Received bytes with their tty flag in the high byte. 1024 entries are
++ * half a second at 19200 baud; the softirq empties the ring every jiffy.
++ */
++#define RX_RING		1024
++#define RX_BATCH	(RX_RING / 4)	/* feed the tty at once from here */
++#define RX_HIGH		(RX_RING * 3 / 4)	/* RTS off (CRTSCTS) */
++#define RX_LOW		(RX_RING / 4)	/* RTS on again */
++#define RX_TTY_LIMIT	8192		/* the tty's flip buffers, not 640 KB */
++
++static struct uart_port mfp_port;
++static u16 rx_ring[RX_RING];
++static unsigned int rx_head, rx_tail;	/* head: the interrupt, tail: the softirq */
++static bool rx_held;		/* receive interrupt masked: ring full */
++static bool rts_held;		/* RTS dropped by the ring (CRTSCTS) */
++static bool rx_throttled;	/* the tty asked us to stop */
++static bool tx_wakeup;		/* the transmit fifo wants a writer woken */
++static bool crtscts;
++static bool in_break;
++static unsigned int mctrl_out;	/* RTS and DTR as the tty layer wants them */
++static u8 tsr;			/* transmitter status as last written */
++static void mfp_softirq(void);
++
++static void mfp_bh(struct tasklet_struct *t)
++{
++	mfp_softirq();
++}
++static DECLARE_TASKLET(mfp_tasklet, mfp_bh);
++
++static void mfp_timer_fn(struct timer_list *t)
++{
++	mfp_softirq();
++}
++static DEFINE_TIMER(mfp_timer, mfp_timer_fn);
++
++/* RTS and DTR on the sound chip's port A, low active */
++static void mfp_write_lines(void)
++{
++	unsigned long flags;
++	bool rts = (mctrl_out & TIOCM_RTS) && !rts_held;
++	u8 a;
++
++	local_irq_save(flags);
++	PSG_SELECT = PSG_REG_PORT_A;
++	a = PSG_READ | PSG_PORT_A_RTS | PSG_PORT_A_DTR;
++	if (rts)
++		a &= ~PSG_PORT_A_RTS;
++	if (mctrl_out & TIOCM_DTR)
++		a &= ~PSG_PORT_A_DTR;
++	PSG_WRITE = a;
++	local_irq_restore(flags);
++}
++
++static inline unsigned int rx_count(void)
++{
++	return rx_head - READ_ONCE(rx_tail);
++}
++
++static inline void rx_put(u8 ch, u8 flag)
++{
++	if (rx_count() < RX_RING) {
++		rx_ring[rx_head % RX_RING] = ch | flag << 8;
++		rx_head++;
++	} else {
++		mfp_port.icount.buf_overrun++;
++	}
++}
++
++/*
++ * Level 6: take what the USART has, count errors, decide flow control,
++ * arrange for the softirq. Serves both the buffer-full and the receive
++ * error channel; an error replaces the buffer-full request for its byte.
++ */
++static irqreturn_t mfp_rx_interrupt(int irq, void *dev_id)
++{
++	struct uart_port *port = dev_id;
++	int guard = 8;
++	u8 rsr, ch, flag;
++
++	uart_port_lock(port);
++	while (guard--) {
++		rsr = MFP_RSR;
++		if (rsr & MFP_RSR_BREAK) {
++			if (!in_break) {
++				in_break = true;
++				port->icount.brk++;
++				if ((port->read_status_mask & MFP_RSR_BREAK) &&
++				    !(port->ignore_status_mask & MFP_RSR_BREAK))
++					rx_put(0, TTY_BREAK);
++			}
++		} else {
++			in_break = false;
++		}
++		if (!(rsr & MFP_RSR_BUFFER_FULL))
++			break;
++		if (rx_count() >= RX_RING - 1) {
++			/* full: leave the byte where it is, hold the interrupt */
++			rx_held = true;
++			MFP_IMRA &= ~IMRA_RX;
++			break;
++		}
++		ch = MFP_UDR;
++		port->icount.rx++;
++		flag = TTY_NORMAL;
++		if (rsr & (MFP_RSR_PARITY_ERR | MFP_RSR_FRAME_ERR | MFP_RSR_OVERRUN_ERR)) {
++			if (rsr & MFP_RSR_PARITY_ERR)
++				port->icount.parity++;
++			else if (rsr & MFP_RSR_FRAME_ERR)
++				port->icount.frame++;
++			if (rsr & MFP_RSR_OVERRUN_ERR)
++				port->icount.overrun++;
++			rsr &= port->read_status_mask;
++			if (rsr & MFP_RSR_PARITY_ERR)
++				flag = TTY_PARITY;
++			else if (rsr & MFP_RSR_FRAME_ERR)
++				flag = TTY_FRAME;
++		}
++		if (!(rsr & port->ignore_status_mask &
++		      (MFP_RSR_PARITY_ERR | MFP_RSR_FRAME_ERR)))
++			rx_put(ch, flag);
++		/* the byte in the register was good; the one after it is gone */
++		if ((rsr & MFP_RSR_OVERRUN_ERR) &&
++		    !(port->ignore_status_mask & MFP_RSR_OVERRUN_ERR))
++			rx_put(0, TTY_OVERRUN);
++	}
++	if (crtscts && !rts_held && rx_count() >= RX_HIGH) {
++		rts_held = true;
++		mfp_write_lines();
++	}
++	uart_port_unlock(port);
++
++	if (rx_count() >= RX_BATCH || rx_held)
++		tasklet_schedule(&mfp_tasklet);
++	else if (rx_count() && !timer_pending(&mfp_timer))
++		mod_timer(&mfp_timer, jiffies + 1);
++	return IRQ_HANDLED;
++}
++
++/* port lock held: one byte into the transmitter if it can take one */
++static void mfp_tx_chars(struct uart_port *port)
++{
++	struct tty_port *tport = &port->state->port;
++	u8 ch;
++
++	if (!(MFP_TSR & MFP_TSR_BUFFER_EMPTY))
++		return;
++	if (port->x_char) {
++		MFP_UDR = port->x_char;
++		port->x_char = 0;
++		port->icount.tx++;
++		return;
++	}
++	if (uart_tx_stopped(port) || !kfifo_get(&tport->xmit_fifo, &ch)) {
++		MFP_IMRA &= ~IMRA_TX;
++		return;
++	}
++	MFP_UDR = ch;
++	port->icount.tx++;
++	if (kfifo_len(&tport->xmit_fifo) < WAKEUP_CHARS && !tx_wakeup) {
++		tx_wakeup = true;
++		tasklet_schedule(&mfp_tasklet);
++	}
++}
++
++static irqreturn_t mfp_tx_interrupt(int irq, void *dev_id)
++{
++	struct uart_port *port = dev_id;
++
++	uart_port_lock(port);
++	mfp_tx_chars(port);
++	uart_port_unlock(port);
++	return IRQ_HANDLED;
++}
++
++/*
++ * CTS changes on GPIP 2. The MFP sees one edge, so the active edge is set
++ * to the opposite of the level just read, until the level holds still.
++ */
++static bool mfp_cts_active(void)
++{
++	return !(MFP_GPIP & MFP_GPIP_CTS);
++}
++
++static bool mfp_cts_arm(void)
++{
++	u8 level;
++
++	do {
++		level = MFP_GPIP & MFP_GPIP_CTS;
++		if (level)
++			MFP_AER &= ~MFP_GPIP_CTS;	/* high now: next is falling */
++		else
++			MFP_AER |= MFP_GPIP_CTS;
++	} while ((MFP_GPIP & MFP_GPIP_CTS) != level);
++	return !level;
++}
++
++static irqreturn_t mfp_cts_interrupt(int irq, void *dev_id)
++{
++	struct uart_port *port = dev_id;
++	bool active;
++
++	uart_port_lock(port);
++	active = mfp_cts_arm();
++	port->icount.cts++;
++	if (uart_cts_enabled(port)) {
++		if (active && port->hw_stopped) {
++			port->hw_stopped = false;
++			MFP_IMRA |= IMRA_TX;
++			mfp_tx_chars(port);
++		} else if (!active && !port->hw_stopped) {
++			port->hw_stopped = true;
++			MFP_IMRA &= ~IMRA_TX;
++		}
++	}
++	uart_port_unlock(port);
++	return IRQ_HANDLED;
++}
++
++/*
++ * Softirq, interrupts on: the ring into the tty, flow control released,
++ * writers woken. Called from the tasklet and the timer, never at once.
++ */
++static void mfp_softirq(void)
++{
++	struct uart_port *port = &mfp_port;
++	struct tty_port *tport;
++	unsigned int n = 0, count;
++
++	if (!port->state)
++		return;
++	tport = &port->state->port;
++
++	if (READ_ONCE(tx_wakeup)) {
++		tx_wakeup = false;
++		uart_write_wakeup(port);
++	}
++
++	if (!READ_ONCE(rx_throttled)) {
++		while (rx_tail != READ_ONCE(rx_head)) {
++			u16 e = rx_ring[rx_tail % RX_RING];
++
++			if (!tty_insert_flip_char(tport, e & 0xff, e >> 8))
++				break;		/* the tty's buffers are at their limit */
++			WRITE_ONCE(rx_tail, rx_tail + 1);
++			n++;
++		}
++		if (n)
++			tty_flip_buffer_push(tport);
++	}
++
++	count = rx_count();
++	if (rts_held && (count < RX_LOW || !crtscts)) {
++		rts_held = false;
++		mfp_write_lines();
++	}
++	if (rx_held && count < RX_RING / 2) {
++		unsigned long flags;
++
++		/*
++		 * Unmask, then take the byte that waited in the USART directly.
++		 * Its request may be gone: when the ring filled on the very byte
++		 * whose interrupt was being served, the MFP had already cleared
++		 * that request (automatic end of interrupt), and nothing would
++		 * fire on the unmask. A second look at RSR costs nothing when
++		 * the request is still pending.
++		 */
++		local_irq_save(flags);
++		rx_held = false;
++		MFP_IMRA |= IMRA_RX;
++		if (MFP_RSR & MFP_RSR_BUFFER_FULL)
++			mfp_rx_interrupt(0, port);
++		local_irq_restore(flags);
++	}
++	if (count && !READ_ONCE(rx_throttled))
++		mod_timer(&mfp_timer, jiffies + 1);	/* the tty had no room: retry */
++}
++
++static unsigned int mfp_tx_empty(struct uart_port *port)
++{
++	/* no "shift register empty" while enabled: the buffer is what we see */
++	return (MFP_TSR & MFP_TSR_BUFFER_EMPTY) ? TIOCSER_TEMT : 0;
++}
++
++static unsigned int mfp_get_mctrl(struct uart_port *port)
++{
++	return (mfp_cts_active() ? TIOCM_CTS : 0) | TIOCM_CAR | TIOCM_DSR;
++}
++
++static void mfp_set_mctrl(struct uart_port *port, unsigned int mctrl)
++{
++	mctrl_out = mctrl & (TIOCM_RTS | TIOCM_DTR);
++	mfp_write_lines();
++}
++
++/* port lock held, interrupts off */
++static void mfp_start_tx(struct uart_port *port)
++{
++	MFP_IMRA |= IMRA_TX;
++	mfp_tx_chars(port);	/* an empty buffer raises no new request */
++}
++
++static void mfp_stop_tx(struct uart_port *port)
++{
++	MFP_IMRA &= ~IMRA_TX;
++}
++
++static void mfp_stop_rx(struct uart_port *port)
++{
++	MFP_IMRA &= ~IMRA_RX;
++	MFP_RSR = 0;
++}
++
++static void mfp_throttle(struct uart_port *port)
++{
++	WRITE_ONCE(rx_throttled, true);
++}
++
++static void mfp_unthrottle(struct uart_port *port)
++{
++	WRITE_ONCE(rx_throttled, false);
++	tasklet_schedule(&mfp_tasklet);
++}
++
++static void mfp_break_ctl(struct uart_port *port, int break_state)
++{
++	unsigned long flags;
++
++	uart_port_lock_irqsave(port, &flags);
++	if (break_state)
++		tsr |= MFP_TSR_BREAK;
++	else
++		tsr &= ~MFP_TSR_BREAK;
++	MFP_TSR = tsr;
++	uart_port_unlock_irqrestore(port, flags);
++}
++
++/*
++ * Timer D for each rate, from Linux 2.2's table: TCDCR prescaler code
++ * (1 /4, 2 /10, 3 /16, 4 /50, 5 /64, 6 /100, 7 /200) and the data value.
++ * 1800 has no exact setting; /4 * 11 gives 1745 baud, 3 % slow.
++ */
++static const struct { u16 baud; u8 code, data; } mfp_rates[] = {
++	{ 50, 5, 24 }, { 75, 5, 16 }, { 110, 6, 7 }, { 134, 5, 9 },
++	{ 150, 5, 8 }, { 200, 5, 6 }, { 300, 5, 4 }, { 600, 5, 2 },
++	{ 1200, 5, 1 }, { 1800, 1, 11 }, { 2400, 3, 2 }, { 4800, 3, 1 },
++	{ 9600, 1, 2 }, { 19200, 1, 1 },
++};
++
++static void mfp_set_termios(struct uart_port *port, struct ktermios *termios,
++			    const struct ktermios *old)
++{
++	unsigned int baud, i, best = 0;
++	unsigned long flags;
++	u8 ucr;
++
++	baud = uart_get_baud_rate(port, termios, old, 50, 19200);
++	for (i = 1; i < ARRAY_SIZE(mfp_rates); i++)
++		if (abs((int)mfp_rates[i].baud - (int)baud) <
++		    abs((int)mfp_rates[best].baud - (int)baud))
++			best = i;
++	baud = mfp_rates[best].baud;
++	if (tty_termios_baud_rate(termios) != baud)
++		tty_termios_encode_baud_rate(termios, baud, baud);
++
++	termios->c_cflag &= ~CMSPAR;
++	ucr = MFP_UCR_DIV16 | MFP_UCR_CHSIZE(tty_get_char_size(termios->c_cflag));
++	ucr |= (termios->c_cflag & CSTOPB) ? MFP_UCR_ASYNC_2 : MFP_UCR_ASYNC_1;
++	if (termios->c_cflag & PARENB)
++		ucr |= (termios->c_cflag & PARODD) ? MFP_UCR_PARITY_ODD : MFP_UCR_PARITY_EVEN;
++
++	uart_port_lock_irqsave(port, &flags);
++	uart_update_timeout(port, termios->c_cflag, baud);
++
++	port->read_status_mask = MFP_RSR_OVERRUN_ERR;
++	if (termios->c_iflag & INPCK)
++		port->read_status_mask |= MFP_RSR_PARITY_ERR | MFP_RSR_FRAME_ERR;
++	if (termios->c_iflag & (IGNBRK | BRKINT | PARMRK))
++		port->read_status_mask |= MFP_RSR_BREAK;
++	port->ignore_status_mask = 0;
++	if (termios->c_iflag & IGNPAR)
++		port->ignore_status_mask |= MFP_RSR_PARITY_ERR | MFP_RSR_FRAME_ERR;
++	if (termios->c_iflag & IGNBRK) {
++		port->ignore_status_mask |= MFP_RSR_BREAK;
++		if (termios->c_iflag & IGNPAR)
++			port->ignore_status_mask |= MFP_RSR_OVERRUN_ERR;
++	}
++
++	crtscts = termios->c_cflag & CRTSCTS;
++
++	/* receiver and transmitter off while the clock and format change */
++	MFP_RSR = 0;
++	MFP_TSR = MFP_TSR_OUT_HIGH;
++	MFP_TCDCR &= 0x70;			/* Timer D stopped, Timer C kept */
++	MFP_TDDR = mfp_rates[best].data;
++	MFP_TCDCR = (MFP_TCDCR & 0x70) | mfp_rates[best].code;
++	MFP_UCR = ucr;
++	MFP_RSR = (termios->c_cflag & CREAD) ? MFP_RSR_RX_ENABLE : 0;
++	MFP_TSR = tsr;
++	uart_port_unlock_irqrestore(port, flags);
++
++	if (rts_held && !crtscts)
++		tasklet_schedule(&mfp_tasklet);	/* release RTS there */
++}
++
++static const struct { u8 ch; irq_handler_t fn; const char *name; } mfp_irqs[] = {
++	{ MFP_CH_RXFULL, mfp_rx_interrupt, "mfp-rx" },
++	{ MFP_CH_RXERR, mfp_rx_interrupt, "mfp-rx-error" },
++	{ MFP_CH_TXEMPTY, mfp_tx_interrupt, "mfp-tx" },
++	{ MFP_CH_CTS, mfp_cts_interrupt, "mfp-cts" },
++};
++
++static int mfp_startup(struct uart_port *port)
++{
++	unsigned long flags;
++	int i, err;
++
++	rx_head = rx_tail = 0;
++	rx_held = rts_held = rx_throttled = tx_wakeup = in_break = false;
++	tsr = MFP_TSR_TX_ENABLE | MFP_TSR_OUT_HIGH;
++
++	local_irq_save(flags);
++	/* the sound chip's port A an output (TOS leaves it so) */
++	PSG_SELECT = PSG_REG_MIXER;
++	PSG_WRITE = PSG_READ | PSG_MIXER_PORT_A_OUT;
++	MFP_DDR &= ~(MFP_GPIP_CTS | MFP_GPIP_DCD);
++	mfp_cts_arm();
++	/* 9600 8N1 until set_termios, which follows */
++	MFP_RSR = 0;
++	MFP_TSR = MFP_TSR_OUT_HIGH;
++	MFP_UCR = MFP_UCR_DIV16 | MFP_UCR_ASYNC_1 | MFP_UCR_CHSIZE(8);
++	MFP_TCDCR &= 0x70;
++	MFP_TDDR = 2;
++	MFP_TCDCR = (MFP_TCDCR & 0x70) | 1;
++	(void)MFP_UDR;
++	MFP_RSR = MFP_RSR_RX_ENABLE;
++	MFP_TSR = tsr;
++	MFP_IMRA = (MFP_IMRA & ~IMRA_TX) | IMRA_RX;
++	MFP_IMRB |= 1 << MFP_CH_CTS;
++	local_irq_restore(flags);
++
++	for (i = 0; i < ARRAY_SIZE(mfp_irqs); i++) {
++		err = request_irq(IRQ_ATARIST_MFP(mfp_irqs[i].ch), mfp_irqs[i].fn,
++				  0, mfp_irqs[i].name, port);
++		if (err) {
++			while (i--)
++				free_irq(IRQ_ATARIST_MFP(mfp_irqs[i].ch), port);
++			return err;
++		}
++	}
++	port->status |= UPSTAT_SYNC_FIFO;	/* our ring stops on throttle */
++	tty_buffer_set_limit(&port->state->port, RX_TTY_LIMIT);
++	return 0;
++}
++
++static void mfp_shutdown(struct uart_port *port)
++{
++	unsigned long flags;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(mfp_irqs); i++)
++		free_irq(IRQ_ATARIST_MFP(mfp_irqs[i].ch), port);
++	timer_delete_sync(&mfp_timer);
++	tasklet_kill(&mfp_tasklet);
++
++	local_irq_save(flags);
++	MFP_IMRA &= ~(IMRA_RX | IMRA_TX);
++	MFP_RSR = 0;
++	tsr = MFP_TSR_OUT_HIGH;
++	MFP_TSR = tsr;
++	MFP_TCDCR &= 0x70;		/* Timer D off: Hatari emulates it per tick */
++	local_irq_restore(flags);
++	rts_held = false;
++}
++
++static const char *mfp_type(struct uart_port *port)
++{
++	return port->type == PORT_ATARIST_MFP ? "MFP" : NULL;
++}
++
++static int mfp_request_port(struct uart_port *port)
++{
++	return 0;
++}
++
++static void mfp_release_port(struct uart_port *port)
++{
++}
++
++static void mfp_config_port(struct uart_port *port, int flags)
++{
++	if (flags & UART_CONFIG_TYPE)
++		port->type = PORT_ATARIST_MFP;
++}
++
++static int mfp_verify_port(struct uart_port *port, struct serial_struct *ser)
++{
++	if (ser->type != PORT_UNKNOWN && ser->type != PORT_ATARIST_MFP)
++		return -EINVAL;
++	return 0;
++}
++
++static const struct uart_ops mfp_uart_ops = {
++	.tx_empty	= mfp_tx_empty,
++	.get_mctrl	= mfp_get_mctrl,
++	.set_mctrl	= mfp_set_mctrl,
++	.start_tx	= mfp_start_tx,
++	.stop_tx	= mfp_stop_tx,
++	.stop_rx	= mfp_stop_rx,
++	.throttle	= mfp_throttle,
++	.unthrottle	= mfp_unthrottle,
++	.break_ctl	= mfp_break_ctl,
++	.startup	= mfp_startup,
++	.shutdown	= mfp_shutdown,
++	.set_termios	= mfp_set_termios,
++	.type		= mfp_type,
++	.request_port	= mfp_request_port,
++	.release_port	= mfp_release_port,
++	.config_port	= mfp_config_port,
++	.verify_port	= mfp_verify_port,
++};
++
++static struct uart_driver mfp_uart_driver = {
++	.owner		= THIS_MODULE,
++	.driver_name	= DRIVER_NAME,
++	.dev_name	= "ttyS",
++	.major		= TTY_MAJOR,
++	.minor		= 64,
++	.nr		= 1,
++};
++
++static int mfp_probe(struct platform_device *pdev)
++{
++	struct uart_port *port = &mfp_port;
++
++	port->dev = &pdev->dev;
++	port->line = 0;
++	port->iotype = UPIO_MEM;
++	port->mapbase = MFP_BASE + 0x2e;	/* UDR */
++	port->membase = (void __iomem *)port->mapbase;
++	port->irq = IRQ_ATARIST_MFP(MFP_CH_RXFULL);
++	port->uartclk = 19200 * 16;		/* baud_base 19200, the fastest */
++	port->fifosize = 1;
++	port->ops = &mfp_uart_ops;
++	port->flags = UPF_BOOT_AUTOCONF;
++	return uart_add_one_port(&mfp_uart_driver, port);
++}
++
++static struct platform_driver mfp_platform_driver = {
++	.probe	= mfp_probe,
++	.driver	= {
++		.name			= "atarist-mfp-serial",
++		.suppress_bind_attrs	= true,
++	},
++};
++
++static int __init mfp_serial_init(void)
++{
++	int err;
++
++	err = uart_register_driver(&mfp_uart_driver);
++	if (err)
++		return err;
++	err = platform_driver_register(&mfp_platform_driver);
++	if (err)
++		uart_unregister_driver(&mfp_uart_driver);
++	return err;
++}
++device_initcall(mfp_serial_init);
+diff --git a/include/uapi/linux/serial_core.h b/include/uapi/linux/serial_core.h
+index 377884e38..a7583304b 100644
+--- a/include/uapi/linux/serial_core.h
++++ b/include/uapi/linux/serial_core.h
+@@ -234,6 +234,9 @@
+ /* Sunplus UART */
+ #define PORT_SUNPLUS	123
+ 
++/* Atari ST MFP MC68901 USART */
++#define PORT_ATARIST_MFP	124
++
+ /* Generic type identifier for ports which type is not important to userspace. */
+ #define PORT_GENERIC	(-1)
+ 

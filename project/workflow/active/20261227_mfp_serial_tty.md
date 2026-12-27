@@ -136,3 +136,79 @@ counts against the SLIP item's 1024 KB floor.
 - The driver as kernel console; the write-only early console stays as it is.
 - Modem control beyond RTS/CTS.
 - Interrupt priority changes (`thoughts/20261227_mfp_irq_priority_split.md`).
+
+## 2026-12-27: Step 1, the driver and the Hatari loopback (criterion 1)
+
+**A correction to the initial thought:** there is no write-only MFP serial early console in the
+kernel. The early console is NatFeats (`arch/m68k/emu/nfcon.c`); nothing touched UDR before this
+item.
+
+**The driver**, kernel patch 0008, `drivers/tty/serial/atarist_mfp.c`: a `serial_core` platform
+driver (`atarist-mfp-serial`, registered in `config.c`), `ttyS0` = major 4 minor 64, new port type
+`PORT_ATARIST_MFP` (124). From `atari_MFPser.c`: the registers, UCR with ÷16, RTS/DTR on PSG port A
+bits 3/4 (low active, select and write under `local_irq_save`), CTS on GPIP 2 with the active edge
+re-armed against the level, frame errors read from RSR with every byte, and the baud table with the
+larger prescalers for 110/134/150. 2.2's divisor 21 for 1800 baud matches no prescaler (a bug
+there); 1800 is ÷4 × 11 = 1745 baud. Rates 50-19200; anything else rounds to the nearest table
+entry and is reported back through termios.
+
+The design follows the keyboard's split and the lessons, with flow control decided in the
+interrupt as FreeMiNT does:
+
+- RX handler (RxFull and RxErr): bytes with their tty flag into a 1024-entry `u16` ring, counts
+  errors, drops RTS at 3/4 with `CRTSCTS`; when the ring is full it masks RX in IMRA and leaves the
+  byte in UDR. No wakeups at level 6.
+- A softirq (a one-jiffy timer armed by the first byte, or a tasklet from 1/4 full) feeds the tty,
+  releases RTS below 1/4, unmasks RX below 1/2 and takes the waiting byte itself, and does the TX
+  wakeups (`uart_port_tx` would call `uart_write_wakeup` from the interrupt).
+- `UPSTAT_SYNC_FIFO` makes serial_core call our throttle with or without `CRTSCTS`: throttled, the
+  softirq stops feeding the tty, so a reader that stops reading ends with RX held, not with lost
+  data. The flip buffers are limited to 8 KB (`tty_buffer_set_limit`; the default is 640 KB).
+- TX: one byte per TxEmpty interrupt, enabled through IMRA and primed in `start_tx`.
+- DCD and DSR read as on, RI not used (out of scope). `tx_empty` reports the transmit buffer: the
+  MFP has no "shift register empty" flag while the transmitter is on.
+
+**The bug Hatari found.** The first 64 KB run stalled after 43 KB with the ring full. When the ring
+fills on the byte whose interrupt is being served, the MFP has already cleared that request
+(automatic EOI), so masking and later unmasking IMRA fires nothing, and Hatari delivers no new
+byte until UDR is read. I first blamed Hatari's IMR emulation, but its `mfp.c` keeps masked
+requests pending. The fix is the same either way, and it is needed on the real machine too: after
+the unmask, the softirq reads RSR and drains a waiting byte itself.
+
+**The test**, `tools/serial-test.sh`: `tools/serial-xfer.py` makes a pty and symlinks its slave
+for `--rs232-in` / `--rs232-out`; `userland/sertest.c` is `/init` on an ACSI root, opens `ttyS0`
+raw at 19200 8N1, writes `STLX-READY n`, receives n bytes and prints their CRC-32, writes
+`STLX-DATA n` and `/RAND.BIN` (a fresh random file per run), then prints `TIOCGICOUNT` before and
+after and its line of `/proc/tty/driver/atarist_mfp`, and powers off. The script compares the host's
+CRC of what it sent with the ST's, and the host compares what arrived byte for byte. The same two
+programs serve the Mega STE run (`serial-xfer.py --device`, `sertest` from the shell).
+
+| Run (`tools/serial-test.sh`) | host→ST | ST→host | errors |
+| --- | --- | --- | --- |
+| Mega STE 16 MHz, 64 KB, ×4 | match, 5.3 KB/s | match | all 0 |
+| the same with `-C` (CRTSCTS on the ST) | match, 6.3 KB/s | match | all 0 |
+| ST 8 MHz (`-m st -c 8`) | match, 2.5 KB/s | match | all 0 |
+
+Hatari has no baud pacing, so the host→ST rate is what the CPU manages when bytes come as fast as
+it reads them, including sertest's `read` and CRC. That makes it an upper bound on the receive
+cost: a 19200 line brings 1.9 KB/s, about three quarters of the 8 MHz ST's capacity measured this
+way, and about a third of the 16 MHz Mega STE's. That is an input for the SLIP item, not a
+criterion here. Hatari's `-C` run only proves the flag does no harm: Hatari reports CTS on and
+passes no RTS to the host.
+
+**Cost**, measured like the earlier items (`tools/acsi-root-test.sh -o "cpu=16 cache=on"`, port
+closed):
+
+| | before | with the driver |
+| --- | --- | --- |
+| `vmlinux.bin` | 1,398,820 | 1,423,532 bytes (**+24.1 KB**, serial_core included) |
+| resident with bss | 1408 KB | 1435 KB |
+| free before init | 1928 KB | 1904 KB |
+| `MemAvailable` in rootinit | 1380 KB | **1352 KB** (−28 KB) |
+
+An open port adds the tty, the n_tty buffers (about 8 KB), a 4 KB transmit fifo and up to 8 KB of
+flip buffers. The SLIP floor (1024 KB with NET and `sl0` up) now starts from 1352 KB.
+
+Criterion 1: met in Hatari. Criterion 3 is wired up, with counters through `TIOCGICOUNT` and the
+`/proc` line, both printed by sertest; Hatari never raises an error, so the counts are only seen
+non-zero on the machine.
