@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 22:48:39 +0000
+Subject: [PATCH] m68k: 68000: leave out scheduler and timekeeping work nobody
+ uses
+
+On a 68000 without FPU, MMU or a second CPU, after nugget-linux:
+
+- no fair server: it protects from runaway real-time tasks, and its timer
+  and 64-bit divisions ran every tick
+- no PELT load averages: nothing reads them without cpufreq, SMP or groups
+- the weighted vruntime products by shifts or a 32x32 multiply
+- no fast (NMI safe) timekeeper copies: nothing built reads them
+- sched_clock() with one 32x32 multiply (atarist)
+
+A tick goes from 100k to 51k cycles. In Hatari, 200 pipe round trips take
+3.8 s instead of 7.7 s on an ST at 8 MHz, 2.3 s instead of 4.1 s on a Mega
+STE at 16 MHz. Without the fair server a real-time task that never sleeps
+locks out everything else.
+---
+ arch/m68k/68000/atarist/config.c |  9 ++++++
+ kernel/sched/deadline.c          |  8 ++++++
+ kernel/sched/fair.c              | 48 +++++++++++++++++++++++++++-----
+ kernel/time/timekeeping.c        | 11 ++++++--
+ 4 files changed, 67 insertions(+), 9 deletions(-)
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index aa943339b..9c91fbe21 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -17,6 +17,9 @@
+ #include <linux/init.h>
+ #include <linux/interrupt.h>
+ #include <linux/irq.h>
++#include <linux/jiffies.h>
++#include <linux/math64.h>
++#include <linux/sched/clock.h>
+ #include <linux/clocksource.h>
+ #include <linux/timekeeping.h>
+ #include <linux/mm.h>
+@@ -83,6 +86,12 @@ static u64 atarist_read_clk(struct clocksource *cs)
+ 	return ticks;
+ }
+ 
++/* The default's jiffies in ns, without a 64x64 multiply; asked for several times a switch. */
++unsigned long long notrace sched_clock(void)
++{
++	return mul_u32_u32(jiffies - INITIAL_JIFFIES, NSEC_PER_SEC / HZ);
++}
++
+ static struct clocksource atarist_clk = {
+ 	.name	= "mfp-timer-c",
+ 	.rating	= 100,
+diff --git a/kernel/sched/deadline.c b/kernel/sched/deadline.c
+index 0663c00c4..6802efe7e 100644
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -1845,6 +1845,14 @@ void sched_init_dl_servers(void)
+ 	struct rq *rq;
+ 	struct sched_dl_entity *dl_se;
+ 
++	/*
++	 * 68000: no fair server. It keeps real-time tasks from starving the
++	 * rest; its timer and 64-bit divisions cost every tick and wakeup.
++	 * Not being a dl_server, it never starts. (From nugget-linux.)
++	 */
++	if (IS_ENABLED(CONFIG_M68000))
++		return;
++
+ 	for_each_online_cpu(cpu) {
+ 		u64 runtime =  50 * NSEC_PER_MSEC;
+ 		u64 period = 1000 * NSEC_PER_MSEC;
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index 913630c0b..fbf0a9e35 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -642,6 +642,29 @@ static inline s64 entity_key(struct cfs_rq *cfs_rq, struct sched_entity *se)
+  * deltas: (v_i - v0), will be in the order of the maximal (virtual) lag
+  * induced in the system due to quantisation.
+  */
++/*
++ * key * w for the weighted vruntime sums. On a 68000 s64 * unsigned long is
++ * __muldi3, some 17 of them a context switch. Weights are mostly 1024 times
++ * a small number, and keys mostly fit 32 bits. (From nugget-linux.)
++ */
++static __always_inline s64 mul_s64_ul(s64 key, unsigned long w)
++{
++#ifdef CONFIG_M68000
++	if (w == 1024)
++		return (s64)((u64)key << 10);
++	if (w == 2048)
++		return (s64)((u64)key << 11);
++	if (w == 3072)
++		return (s64)(((u64)key << 11) + ((u64)key << 10));
++	if (key == (s32)key) {
++		u64 p = mul_u32_u32(key < 0 ? -(u32)key : (u32)key, w);
++
++		return key < 0 ? -(s64)p : (s64)p;
++	}
++#endif
++	return key * w;
++}
++
+ static inline unsigned long avg_vruntime_weight(struct cfs_rq *cfs_rq, unsigned long w)
+ {
+ #ifdef CONFIG_64BIT
+@@ -657,7 +680,7 @@ __sum_w_vruntime_add(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ 	unsigned long weight = avg_vruntime_weight(cfs_rq, se->h_load.weight);
+ 	s64 w_vruntime, key = entity_key(cfs_rq, se);
+ 
+-	w_vruntime = key * weight;
++	w_vruntime = mul_s64_ul(key, weight);
+ 	WARN_ON_ONCE((w_vruntime >> 63) != (w_vruntime >> 62));
+ 
+ 	cfs_rq->sum_w_vruntime += w_vruntime;
+@@ -720,7 +743,7 @@ sum_w_vruntime_sub(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ 	unsigned long weight = avg_vruntime_weight(cfs_rq, se->h_load.weight);
+ 	s64 key = entity_key(cfs_rq, se);
+ 
+-	cfs_rq->sum_w_vruntime -= key * weight;
++	cfs_rq->sum_w_vruntime -= mul_s64_ul(key, weight);
+ 	cfs_rq->sum_weight -= weight;
+ }
+ 
+@@ -730,7 +753,7 @@ void update_zero_vruntime(struct cfs_rq *cfs_rq, s64 delta)
+ 	/*
+ 	 * v' = v + d ==> sum_w_vruntime' = sum_w_vruntime - d*sum_weight
+ 	 */
+-	cfs_rq->sum_w_vruntime -= cfs_rq->sum_weight * delta;
++	cfs_rq->sum_w_vruntime -= mul_s64_ul(delta, cfs_rq->sum_weight);
+ 	cfs_rq->zero_vruntime += delta;
+ }
+ 
+@@ -761,7 +784,7 @@ u64 avg_vruntime(struct cfs_rq *cfs_rq)
+ 		if (curr) {
+ 			unsigned long w = avg_vruntime_weight(cfs_rq, curr->h_load.weight);
+ 
+-			runtime += entity_key(cfs_rq, curr) * w;
++			runtime += mul_s64_ul(entity_key(cfs_rq, curr), w);
+ 			weight += w;
+ 		}
+ 
+@@ -928,7 +951,7 @@ static int vruntime_eligible(struct cfs_rq *cfs_rq, u64 vruntime)
+ 	if (curr && curr->on_rq) {
+ 		unsigned long weight = avg_vruntime_weight(cfs_rq, curr->h_load.weight);
+ 
+-		avg += entity_key(cfs_rq, curr) * weight;
++		avg += mul_s64_ul(entity_key(cfs_rq, curr), weight);
+ 		load += weight;
+ 	}
+ 
+@@ -960,7 +983,7 @@ static int vruntime_eligible(struct cfs_rq *cfs_rq, u64 vruntime)
+ 	return avg >= rhs;
+ #endif
+ #else /* 32bit */
+-	return avg >= key * load;
++	return avg >= mul_s64_ul(key, load);
+ #endif
+ }
+ 
+@@ -6059,9 +6082,20 @@ static inline void util_est_update(struct sched_entity *se)
+ /* Update task and its cfs_rq load average */
+ static inline void update_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+ {
+-	u64 now = cfs_rq_clock_pelt(cfs_rq);
++	u64 now;
+ 	int decayed;
+ 
++#ifdef CONFIG_M68000
++	/*
++	 * One CPU, no cpufreq, no group scheduling: nothing reads the load
++	 * averages (EEVDF goes by weight, /proc/loadavg has its own sums),
++	 * and decaying them was the largest part of a tick's scheduler work.
++	 * They stay at their initial values. (After nugget-linux.)
++	 */
++	return;
++#endif
++	now = cfs_rq_clock_pelt(cfs_rq);
++
+ 	/*
+ 	 * Track task load average for carrying it to new CPU after migrated, and
+ 	 * track group sched_entity load average for task_h_load calculation in migration
+diff --git a/kernel/time/timekeeping.c b/kernel/time/timekeeping.c
+index cae3e51ea..1c8796f36 100644
+--- a/kernel/time/timekeeping.c
++++ b/kernel/time/timekeeping.c
+@@ -843,8 +843,15 @@ static void timekeeping_update_from_shadow(struct tk_data *tkd, unsigned int act
+ 		update_vsyscall(tk);
+ 		update_pvclock_gtod(tk, action & TK_CLOCK_WAS_SET);
+ 
+-		update_fast_timekeeper(&tk->tkr_mono, &tk_fast_mono);
+-		update_fast_timekeeper(&tk->tkr_raw,  &tk_fast_raw);
++		/*
++		 * 68000: nothing built here reads the fast (NMI safe) clocks,
++		 * ktime_get_*_fast_ns(), and these are four copies a tick.
++		 * Code that reads them needs this back. (From nugget-linux.)
++		 */
++		if (!IS_ENABLED(CONFIG_M68000)) {
++			update_fast_timekeeper(&tk->tkr_mono, &tk_fast_mono);
++			update_fast_timekeeper(&tk->tkr_raw,  &tk_fast_raw);
++		}
+ 	} else if (tk_is_aux(tk)) {
+ 		vdso_time_update_aux(tk);
+ 	}

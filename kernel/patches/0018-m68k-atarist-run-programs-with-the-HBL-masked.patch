@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 22:48:39 +0000
+Subject: [PATCH] m68k: atarist: run programs with the HBL masked
+
+The kernel enables interrupts at IPL 2, which keeps the HBL (level 2) out,
+but start_thread() left programs at IPL 0, and system calls inherit the
+level. The GLUE then interrupted them on every scan line, 35 kHz in hi-res,
+for a bare rte. Start programs at IPL 2.
+
+A register-only loop, in Hatari: 14.2 s to 9.1 s on an ST at 8 MHz, 4.1 s
+to 3.2 s on a Mega STE at 16 MHz.
+---
+ arch/m68k/68000/atarist/ints.c    | 3 ++-
+ arch/m68k/include/asm/processor.h | 8 ++++++++
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/arch/m68k/68000/atarist/ints.c b/arch/m68k/68000/atarist/ints.c
+index 91c8b977e..5bac8c4a2 100644
+--- a/arch/m68k/68000/atarist/ints.c
++++ b/arch/m68k/68000/atarist/ints.c
+@@ -6,7 +6,8 @@
+  * and the MC68901 MFP at level 6 with its own 16 vectors. The MFP runs in
+  * automatic end-of-interrupt mode, as the MMU Atari kernel does, so there is
+  * nothing to acknowledge. HBL is kept masked by running at IPL 2
+- * (ALLOWINT in <asm/entry.h>): letting it through would be a 15 kHz storm.
++ * (ALLOWINT in <asm/entry.h>, start_thread() for programs): letting it through
++ * is an interrupt every scan line, 35 kHz in hi-res.
+  * Autovectors are "masked" by pointing their vector at a bare rte; the only
+  * other mask the 68000 has is the IPL.
+  */
+diff --git a/arch/m68k/include/asm/processor.h b/arch/m68k/include/asm/processor.h
+index 3c43c09d4..f0f031055 100644
+--- a/arch/m68k/include/asm/processor.h
++++ b/arch/m68k/include/asm/processor.h
+@@ -153,6 +153,14 @@ static inline void start_thread(struct pt_regs * regs, unsigned long pc,
+ {
+ 	regs->pc = pc;
+ 	regs->sr &= ~0x2000;
++#ifdef CONFIG_ATARI_ST
++	/*
++	 * Run programs at IPL 2, as ALLOWINT runs the kernel: at IPL 0 the
++	 * HBL (level 2) interrupts them on every scan line, 28 % of an 8 MHz
++	 * CPU spent on an rte. System calls inherit the level too.
++	 */
++	regs->sr = (regs->sr & ~0x0700) | 0x0200;
++#endif
+ 	setframeformat(regs);
+ 	wrusp(usp);
+ }

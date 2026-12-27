@@ -97,6 +97,16 @@ and the lowest HZ the hardware timer gives (50 here, 25 on nugget and Mackerel).
 inclusive call-graph numbers across interrupts are not trustworthy, use per-address totals.
 (From `completed/20261203_first_boot_hatari_natfeats.md`.)
 
+### Mask the HBL for programs too, not only for the kernel; a profile's call count shows what its cycles hide
+
+`ALLOWINT` keeps the kernel at IPL 2, but `start_thread()` left programs at IPL 0, and a system
+call inherits the caller's level. From the first boot until 2026-12-27 the HBL interrupted them on
+every scan line for a bare `rte`: 36 % of the time of a computing loop on an 8 MHz ST. The `rte`
+was only 3 % of the profile, because the exception entry is billed to the interrupted code; the
+102,125 calls in 4 s gave it away, and so did a loop of known length taking longer than its cycles.
+A vector parked on an `rte` is not free: raise the IPL in the saved SR. (Patch 0018;
+`thoughts/20261203_tick_and_wakeup_cost.md`.)
+
 ### A TOS program needs no TOS toolchain: gcc -mpcrel plus a 28-byte header
 
 The uClinux `m68k-*-uclinux-uclibc-gcc` with `-m68000 -mpcrel` emits only `R_68K_PC16`

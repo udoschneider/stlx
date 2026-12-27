@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 22:48:39 +0000
+Subject: [PATCH] m68k: atarist: HZ=25, a tick on every other Timer C interrupt
+
+A tick costs about 51k cycles, at 50 Hz a third of an 8 MHz machine. Timer
+C's counter cannot go below 48 Hz, so it keeps running at 50 Hz and every
+other interrupt is a tick. The clocksource counts every interrupt and keeps
+its 12288 Hz resolution; sleeps and timeouts round to 40 ms instead of 20.
+
+A register-only loop, in Hatari: 6.5 s to 5.8 s on an ST at 8 MHz, 2.7 s to
+2.5 s on a Mega STE at 16 MHz.
+---
+ arch/m68k/68000/atarist/config.c | 15 ++++++++++-----
+ arch/m68k/Kconfig                | 10 +++++-----
+ 2 files changed, 15 insertions(+), 10 deletions(-)
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index 9c91fbe21..acb58f411 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -35,20 +35,21 @@
+ 
+ /*
+  * Timer C: 2.4576 MHz / 200 = 12288 Hz, reloaded every 246 counts gives
+- * 49.95 Hz for HZ=50 (arch/m68k/atari/time.c uses the same 246 at
+- * prescaler 100 for its 100 Hz). The 8-bit counter cannot go slower than
+- * 48 Hz, so a lower HZ would have to tick on every other interrupt.
++ * 49.95 Hz (arch/m68k/atari/time.c uses the same 246 at prescaler 100 for
++ * its 100 Hz). The 8-bit counter cannot go slower than 48 Hz, so for HZ=25
++ * the kernel's tick is every other interrupt; the clocksource counts them all.
+  */
+ #define TIMER_C_PRESCALE	0x70	/* TCDCR bits 6-4: divide by 200 */
+ #define TIMER_C_CLOCK_HZ	(MFP_CLOCK_HZ / 200)
+ #define TIMER_C_RELOAD		246
++#define TIMER_C_IRQS_PER_TICK	(50 / HZ)
+ 
+ static u32 clk_total;
+ static u8 last_timer_count;
+ 
+ /*
+  * The tick runs with interrupts off, as legacy_timer_tick() requires, and
+- * costs 4-6 ms at 16 MHz (timekeeping and scheduler arithmetic on a 68000);
++ * costs about 3 ms at 16 MHz (timekeeping and scheduler on a 68000);
+  * every MFP source waits for it, since they all arrive at CPU level 6. The
+  * fbcon item measured it; the keyboard driver copes (one-byte ACIA buffer,
+  * 1.3 ms per byte) by keeping its handler tiny and treating an overrun as a
+@@ -56,6 +57,7 @@ static u8 last_timer_count;
+  */
+ static irqreturn_t timer_c_handler(int irq, void *dev_id)
+ {
++	static u8 irqs;
+ 	unsigned long flags;
+ 
+ 	local_irq_save(flags);
+@@ -63,7 +65,10 @@ static irqreturn_t timer_c_handler(int irq, void *dev_id)
+ 		last_timer_count = MFP_TCDR;
+ 	} while (last_timer_count == 1);
+ 	clk_total += TIMER_C_RELOAD;
+-	legacy_timer_tick(1);
++	if (++irqs >= TIMER_C_IRQS_PER_TICK) {
++		irqs = 0;
++		legacy_timer_tick(1);
++	}
+ 	local_irq_restore(flags);
+ 
+ 	return IRQ_HANDLED;
+diff --git a/arch/m68k/Kconfig b/arch/m68k/Kconfig
+index 3d7669937..803577487 100644
+--- a/arch/m68k/Kconfig
++++ b/arch/m68k/Kconfig
+@@ -74,11 +74,11 @@ config NO_IOPORT_MAP
+ config HZ
+ 	int
+ 	default 1000 if CLEOPATRA
+-	# Atari ST: a tick (timekeeping, PELT) costs a 68000 well over 50k
+-	# cycles even with the fast 64-bit helpers in arch/m68k/lib; at 100 Hz
+-	# a 16 MHz machine did nothing else. 50 Hz is what MFP Timer C gives
+-	# exactly with its 8-bit counter (12288 Hz / 246).
+-	default 50 if ATARI_ST
++	# Atari ST: a tick (timekeeping, scheduler) costs a 68000 about 50k
++	# cycles, at 50 Hz a third of an 8 MHz machine. MFP Timer C cannot
++	# interrupt slower than 48 Hz with its 8-bit counter, so it runs at
++	# 12288 Hz / 246 = 50 Hz and every other interrupt is a tick.
++	default 25 if ATARI_ST
+ 	default 100
+ 
+ config PGTABLE_LEVELS

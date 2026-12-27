@@ -77,6 +77,9 @@ never edit them by hand.
 | 0015 | fbcon scrolls with one full-width move |
 | 0016 | that move done with `movem` |
 | 0017 | the default console: a text console driver that scrolls with the Shifter's base; fbcon and patches 0015 and 0016 are no longer built in |
+| 0018 | programs run at IPL 2: no interrupt on every scan line |
+| 0019 | 68000: no fair server, load averages or fast clocks; cheaper 64-bit products |
+| 0020 | `HZ=25`, a tick on every other Timer C interrupt |
 
 ## Changing the userland
 
