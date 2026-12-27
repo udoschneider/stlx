@@ -2,9 +2,9 @@
 type: code
 band: v1.0
 summary: |
-  fbcon's scroll is now one full-width movem copy (patches 0015, 0016): 40 lines of dmesg went
-  from 14.1 s to 5.1 s at 16 MHz and from 36.1 s to 11.1 s at 8 MHz, in Hatari. Open: a run on the
-  Mega STE, and a profile of what is left (tty layer, glyph drawing, tick).
+  A text console driver (patch 0017) that scrolls with the Shifter's base replaced fbcon: 40 lines
+  of dmesg take 1.8 s at 16 MHz and 4.2 s at 8 MHz in Hatari, from 14.1 s and 36.1 s. Open: a look
+  at the Mega STE for flicker, then skipping lines nobody can read; the tick is its own thought.
 ---
 
 # Console output costs 0.34 s per line: fbcon's scroll path on the ST framebuffer
@@ -80,6 +80,36 @@ line up, and why a benchmark of near-identical lines hides the cost.
 Checked: `fbcon-test.sh`, `shell-test.sh` (xip and ext2), and scrolling up, down and inside a scroll
 region against the old kernel's screen (same text, cursor blink aside). Not run on the Mega STE;
 the remaining time is not profiled.
+
+## 2026-12-27: fbcon replaced by a text console driver
+
+After 0015 and 0016 the maintainer still found it much slower than TOS's VT52 and asked whether a
+framebuffer is needed at all. A profile of `cat` of 40 `dmesg` lines at 16 MHz (92.6M cycles, the
+program start included): the scroll copy 18 %, fbcon and the driver 10 %, `memcpy` / `memmove` /
+`memset` 15 %, timekeeping, scheduler and interrupts 27 %, VT and tty 9 %, printk 5 %.
+
+Patch 0017, `drivers/video/console/atarist_con.c`, is a `struct consw` as `vgacon` is: glyphs go
+straight into the screen, and a scroll moves the Shifter's base by one text row (1280 bytes, 5 x 256,
+so the ST's base register can do it too) in a 64 KB block of 51 rows, with a copy only when the
+window reaches the end. The VT's character cells scroll the same way. This reverses the seed's "not
+here: scrolling by moving the Shifter base", which assumed TOS's 32 KB. fbdev, fbcon and
+`atarist_fb` are no longer built; TOS's screen is freed.
+
+Seconds as in the section above:
+
+| Text, machine | 0015 + 0016 | 0017 |
+| --- | --- | --- |
+| `dmesg`, Mega STE 16 MHz | 5.1 | 1.8 |
+| `dmesg`, ST 8 MHz | 11.1 | 4.2 |
+| `ls -l /bin`, Mega STE 16 MHz | 3.9 | 1.5 |
+| `ls -l /bin`, ST 8 MHz | 8.5 | 3.8 |
+
+The estimate from the profile was 1.5 times faster; it was 2.9. `MemAvailable` is 4 KB lower. The
+cursor no longer blinks. Not measured: TOS's VT52. Not run on the Mega STE.
+
+Checked in Hatari: `fbcon-test.sh`, `shell-test.sh` (xip and ext2), 130 lines up and 70 down across
+the ends of the block, scroll regions, line insert and delete, against the original kernel's
+screen; a colour monitor boots with no console on the screen, as before.
 
 ## References
 

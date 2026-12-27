@@ -89,21 +89,21 @@ single word without `=`, such as `INSTALL.CFG`, names another such file.
 The release ships `LINUX.CFG` with the boot line and `INSTALL.CFG` with the
 installer's. The loader needs 4 MB and says so otherwise. What it hands
 the kernel is in `docs/boot-handoff.md`. On a real machine the kernel's
-output appears on the screen once the framebuffer console is up (see
+output appears on the screen once the text console is up (see
 below); in Hatari it also arrives on the host through NatFeats.
 
 ## The console on the machine
 
 With `console=tty0` on the kernel command line the kernel log is drawn on
-the ST's hi-res screen (640x400, the 32 KB TOS used, 80x25 with the 8x16
-font) and the IKBD keyboard is a Linux keyboard with the US layout (other
+the ST's hi-res screen (640x400, 80x25 with the 8x16 font, by a text console
+driver that scrolls by moving the Shifter's base in a 64 KB buffer) and the IKBD keyboard is a Linux keyboard with the US layout (other
 layouts through `loadkeys`, later). Give both consoles, the last one is
 `/dev/console`:
 
     kernel=VMLINUX.BIN -- console=tty0 console=nfcon root=/dev/acsi0p2 rw rdinit=/none init=/init
 
-On a colour monitor (ST low or medium resolution) no framebuffer is
-registered and the log stays on NatFeats. Before fbcon takes over, the
+On a colour monitor (ST low or medium resolution) there is no console on the
+screen and the log stays on NatFeats. Before the console takes over, the
 kernel inverts the top text row of the TOS screen the moment it has read the
 loader's handoff: a bar and a frozen screen means the jump worked and the
 kernel died before the console came up; no bar means the jump failed.
@@ -244,7 +244,7 @@ thing twice and checks the file it writes is still there.
 | Path | What |
 |---|---|
 | `BASE` | the kernel commit we build on |
-| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c`, `drivers/tty/serial/atarist_mfp.c` |
+| `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/console/atarist_con.c` (the console), `drivers/video/fbdev/atarist_fb.c` (its fbdev predecessor, not built), `drivers/input/keyboard/atarist_kbd.c`, `drivers/tty/serial/atarist_mfp.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
 | `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`, `sertest.c`, `slipup.c`, `sliphold.c`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
 | `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |

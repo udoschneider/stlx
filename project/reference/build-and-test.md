@@ -76,6 +76,7 @@ never edit them by hand.
 | 0014 | timers for `ping`, smaller IPv4 tables |
 | 0015 | fbcon scrolls with one full-width move |
 | 0016 | that move done with `movem` |
+| 0017 | the default console: a text console driver that scrolls with the Shifter's base; fbcon and patches 0015 and 0016 are no longer built in |
 
 ## Changing the userland
 

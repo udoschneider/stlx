@@ -1,0 +1,541 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 22:07:09 +0000
+Subject: [PATCH] m68k: atarist: a text console without the framebuffer layer
+
+atarist_con is a VT console driver (struct consw), as vgacon is on a PC:
+8x16 glyphs go straight into the hi-res screen, and scrolling the whole
+screen moves the Shifter's base by one text row instead of copying 30 KB.
+A row is 1280 bytes, five of the 256-byte steps the ST's base register
+has. The screen is a 64 KB block of 51 rows; 24 rows are copied when the
+window reaches its end, about every 26 lines. The VT's cells scroll the
+same way in a buffer of as many rows.
+
+The block is 64 KB aligned, so a scroll writes one byte of the base. TOS's
+32 KB screen is freed once the block is in place. On a colour monitor the
+dummy console stays, as before.
+
+It replaces fbdev, fbcon and atarist_fb in the defconfig. The image is
+30 KB smaller; MemAvailable in the stlx root is 4 KB lower. The cursor
+does not blink.
+
+40 lines of dmesg, in Hatari: 5.1 s to 1.8 s on a Mega STE at 16 MHz,
+11.1 s to 4.2 s on an ST at 8 MHz.
+---
+ arch/m68k/68000/atarist/config.c    |  29 ++-
+ arch/m68k/configs/atarist_defconfig |   8 +-
+ arch/m68k/include/asm/atarist.h     |   6 +
+ drivers/video/console/Kconfig       |  11 +
+ drivers/video/console/Makefile      |   1 +
+ drivers/video/console/atarist_con.c | 361 ++++++++++++++++++++++++++++
+ 6 files changed, 406 insertions(+), 10 deletions(-)
+ create mode 100644 drivers/video/console/atarist_con.c
+
+diff --git a/arch/m68k/68000/atarist/config.c b/arch/m68k/68000/atarist/config.c
+index 9a32fb928..aa943339b 100644
+--- a/arch/m68k/68000/atarist/config.c
++++ b/arch/m68k/68000/atarist/config.c
+@@ -9,7 +9,7 @@
+  * goes to the host through the ARAnyM/Hatari NatFeats console
+  * (arch/m68k/emu/nfcon.c, "debug=nfcon" on the command line); on a real
+  * machine the NatFeats probe is an illegal instruction caught by the
+- * exception table, and there is no console until fbcon exists.
++ * exception table, and there is no console until the VT starts.
+  */
+ 
+ #include <linux/types.h>
+@@ -24,6 +24,7 @@
+ #include <linux/initrd.h>
+ #include <linux/platform_device.h>
+ #include <linux/string.h>
++#include <linux/console.h>
+ #include <asm/sections.h>
+ #include <asm/machdep.h>
+ #include <asm/natfeat.h>
+@@ -130,6 +131,19 @@ static void atarist_reset(void)
+ /* The _MCH cookie, kept because the handoff block does not survive boot. */
+ unsigned long atarist_machine;
+ 
++#ifdef CONFIG_ATARIST_CONSOLE
++static unsigned long tos_screen, tos_screen_end;
++
++/* The console has a screen of its own: TOS's becomes free memory. */
++void __init atarist_release_tos_screen(void)
++{
++	if (tos_screen)
++		free_reserved_area((void *)PAGE_ALIGN(tos_screen),
++				   (void *)(tos_screen_end & PAGE_MASK),
++				   -1, "TOS screen");
++}
++#endif
++
+ static void __init atarist_handoff_init(char *command, int len)
+ {
+ 	struct atarist_handoff *h = atarist_handoff;
+@@ -148,12 +162,16 @@ static void __init atarist_handoff_init(char *command, int len)
+ 		memblock_reserve(h->screen,
+ 				 min_t(unsigned long, ATARIST_SCREEN_SIZE,
+ 				       _ramend - h->screen));
++#ifdef CONFIG_ATARIST_CONSOLE
++		tos_screen = h->screen;
++		tos_screen_end = min(h->screen + ATARIST_SCREEN_SIZE, _ramend);
++#endif
+ 		/*
+ 		 * The first thing the kernel shows on a real machine, where
+-		 * nothing else is visible until the framebuffer console takes
++		 * nothing else is visible until the text console takes
+ 		 * over: invert the top text row of TOS's screen (16 scan lines
+ 		 * of 80 bytes). One bar and a frozen screen means the jump
+-		 * worked and the kernel died before fbcon; no bar means the
++		 * worked and the kernel died before the console; no bar means the
+ 		 * jump failed.
+ 		 */
+ 		if (h->screen + 16 * 80 <= _ramend) {
+@@ -216,6 +234,11 @@ void __init config_BSP(char *command, int len)
+ 	/* RAM end, command line, initrd and screen from the loader, if any. */
+ 	atarist_handoff_init(command, len);
+ 
++#ifdef CONFIG_ATARIST_CONSOLE
++	if ((SHIFTER_RESOLUTION & 3) == SHIFTER_RES_HIGH)
++		conswitchp = &atarist_con;
++#endif
++
+ 	mach_sched_init = atarist_sched_init;
+ 	mach_reset = atarist_reset;
+ 
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+index 43cd289a7..e02142ab5 100644
+--- a/arch/m68k/configs/atarist_defconfig
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -97,12 +97,6 @@ CONFIG_INIT_STACK_NONE=y
+ # CONFIG_HID_SUPPORT is not set
+ # CONFIG_USB_SUPPORT is not set
+ # CONFIG_HWMON is not set
+-CONFIG_FB=y
+-# CONFIG_FB_DEVICE is not set
+-CONFIG_FB_ATARIST=y
+-CONFIG_FRAMEBUFFER_CONSOLE=y
+-CONFIG_FRAMEBUFFER_CONSOLE_LEGACY_ACCELERATION=y
+-CONFIG_FONTS=y
+-CONFIG_FONT_8x16=y
++CONFIG_ATARIST_CONSOLE=y
+ # CONFIG_NVMEM is not set
+ # CONFIG_DEBUG_KERNEL is not set
+diff --git a/arch/m68k/include/asm/atarist.h b/arch/m68k/include/asm/atarist.h
+index 7faf39b9a..6d7c8d4fb 100644
+--- a/arch/m68k/include/asm/atarist.h
++++ b/arch/m68k/include/asm/atarist.h
+@@ -206,6 +206,12 @@
+ /* MFP GPIP bit 4, low while an ACIA requests service */
+ #define MFP_GPIP_ACIA_IRQ	0x10
+ 
++#ifndef __ASSEMBLER__
++struct consw;
++extern const struct consw atarist_con;	/* drivers/video/console/atarist_con.c */
++void atarist_release_tos_screen(void);
++#endif
++
+ /* _MCH cookie from the loader handoff, 0 (ST) when there was none */
+ #define ATARIST_MCH_ST		0x00000
+ #define ATARIST_MCH_STE		0x10000
+diff --git a/drivers/video/console/Kconfig b/drivers/video/console/Kconfig
+index 9f81af350..66ef39990 100644
+--- a/drivers/video/console/Kconfig
++++ b/drivers/video/console/Kconfig
+@@ -31,6 +31,17 @@ config SGI_NEWPORT_CONSOLE
+ 	  Say Y here if you want the console on the Newport aka XL graphics
+ 	  card of your Indy.  Most people say Y here.
+ 
++config ATARIST_CONSOLE
++	bool "Atari ST hi-res text console (no MMU)"
++	depends on ATARI_ST && VT && !FRAMEBUFFER_CONSOLE
++	select FONT_SUPPORT
++	select FONT_8x16
++	help
++	  Text on the 640x400 monochrome screen of an Atari ST, STE or Mega
++	  STE without the framebuffer layer: 80x25 characters drawn straight
++	  into the screen, scrolled by moving the Shifter's base address. Takes
++	  64 KB for the screen instead of 32. Used only in hi-res.
++
+ config DUMMY_CONSOLE
+ 	def_bool VT || VGA_CONSOLE || FRAMEBUFFER_CONSOLE
+ 
+diff --git a/drivers/video/console/Makefile b/drivers/video/console/Makefile
+index f10006052..304836e59 100644
+--- a/drivers/video/console/Makefile
++++ b/drivers/video/console/Makefile
+@@ -3,6 +3,7 @@
+ # 5 Aug 1999, James Simmons, <mailto:jsimmons@users.sf.net>
+ # Rewritten to use lists instead of if-statements.
+ 
++obj-$(CONFIG_ATARIST_CONSOLE)     += atarist_con.o
+ obj-$(CONFIG_DUMMY_CONSOLE)       += dummycon.o
+ obj-$(CONFIG_SGI_NEWPORT_CONSOLE) += newport_con.o
+ obj-$(CONFIG_STI_CONSOLE)         += sticon.o
+diff --git a/drivers/video/console/atarist_con.c b/drivers/video/console/atarist_con.c
+new file mode 100644
+index 000000000..064d83569
+--- /dev/null
++++ b/drivers/video/console/atarist_con.c
+@@ -0,0 +1,361 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Atari ST hi-res text console for the no-MMU kernel, without fbdev or fbcon.
++ *
++ * A VT console driver (struct consw), as vgacon is on a PC: the VT hands it
++ * characters and scrolls, it writes 8x16 glyphs into the 640x400 one bit per
++ * pixel screen. Scrolling the whole screen does not copy it: the pixels live
++ * in a 64 KB block that holds 51 text rows, of which the Shifter shows 25,
++ * and a scroll moves the Shifter's base by one text row (1280 bytes, five
++ * times the 256 bytes the ST's base register counts in) and clears one row.
++ * Only when the window reaches the end of the block are 24 rows copied to
++ * its other end, once in about 26 lines. The VT's character cells move the
++ * same way in a buffer of the same number of rows.
++ *
++ * The block comes from the page allocator and is 64 KB aligned, so a scroll
++ * changes one byte of the base and the Shifter, which reads the base at the
++ * vertical blank, never sees half an address. Until then it shows the old
++ * window, whose rows a scroll leaves alone.
++ *
++ * Polarity as TOS has it: a set bit is black, text is black on white.
++ */
++
++#include <linux/tty.h>
++#include <linux/console.h>
++#include <linux/console_struct.h>
++#include <linux/font.h>
++#include <linux/gfp.h>
++#include <linux/init.h>
++#include <linux/kd.h>
++#include <linux/kernel.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/string.h>
++#include <linux/vt_buffer.h>
++#include <linux/vt_kern.h>
++#include <asm/atarist.h>
++
++#define COLS		80
++#define ROWS		25
++#define GLYPH		16			/* scan lines of a character */
++#define LINE		80			/* bytes of a scan line */
++#define ROW_BYTES	(LINE * GLYPH)
++#define BLOCK_ORDER	4			/* 64 KB */
++#define BLOCK_ROWS	((PAGE_SIZE << BLOCK_ORDER) / ROW_BYTES)	/* 51 */
++#define LAST_TOP	(BLOCK_ROWS - ROWS)	/* 26: the last window */
++
++/* vc attribute bits of a monochrome console, vt.c build_attr() */
++#define ATTR_BOLD	0x02
++#define ATTR_UNDERLINE	0x04
++#define ATTR_REVERSE	0x08
++
++static u8 *block;			/* the pixels, BLOCK_ROWS text rows */
++static u16 cells[BLOCK_ROWS * COLS];	/* the characters, the same rows */
++static unsigned int top;		/* the row both windows start at */
++static struct vc_data *shown;		/* whose characters are in cells[] */
++
++static u8 *cursor_at;			/* inverted cell, NULL when hidden */
++static u8 cursor_from;			/* its first inverted scan line */
++
++static inline u8 *cell_addr(unsigned int y, unsigned int x)
++{
++	return block + (top + y) * ROW_BYTES + x;
++}
++
++static void set_base(void)
++{
++	SHIFTER_BASE_MID = ((unsigned long)block + top * ROW_BYTES) >> 8;
++}
++
++/* Text rows of pixels to a higher or a lower address, a scan line at a time. */
++static noinline void move_rows(u8 *dst, const u8 *src, unsigned int rows)
++{
++	int step = 0;
++
++	rows *= GLYPH;
++	if (dst > src) {
++		src += (rows - 1) * LINE;
++		dst += (rows - 1) * LINE;
++		step = -2 * LINE;
++	}
++	for (; rows; rows--) {
++		asm volatile("movem.l	(%0)+,%%d1-%%d7/%%a3-%%a5\n\t"
++			     "movem.l	%%d1-%%d7/%%a3-%%a5,(%1)\n\t"
++			     "movem.l	(%0)+,%%d1-%%d7/%%a3-%%a5\n\t"
++			     "movem.l	%%d1-%%d7/%%a3-%%a5,40(%1)"
++			     : "+a" (src)
++			     : "a" (dst)
++			     : "d1", "d2", "d3", "d4", "d5", "d6", "d7",
++			       "a3", "a4", "a5", "memory");
++		src += step;
++		dst += LINE + step;
++	}
++}
++
++static void clear_rows(struct vc_data *vc, unsigned int y, unsigned int rows)
++{
++	u32 fill = (vc->vc_video_erase_char >> 8) & ATTR_REVERSE ? ~0 : 0;
++	u32 *p = (u32 *)cell_addr(y, 0);
++	unsigned int n;
++
++	for (n = rows * ROW_BYTES / 32; n; n--) {
++		*p++ = fill; *p++ = fill; *p++ = fill; *p++ = fill;
++		*p++ = fill; *p++ = fill; *p++ = fill; *p++ = fill;
++	}
++}
++
++static void atarist_con_putcs(struct vc_data *vc, const u16 *s,
++			      unsigned int count, unsigned int y, unsigned int x)
++{
++	const u8 *font = font_vga_8x16.data;
++	u8 *dst = cell_addr(y, x);
++	u8 attr = scr_readw(s) >> 8;
++	int i;
++
++	if (likely(!(attr & (ATTR_BOLD | ATTR_UNDERLINE | ATTR_REVERSE)))) {
++		for (; count; count--, dst++) {
++			const u8 *g = font + (scr_readw(s++) & 0xff) * GLYPH;
++
++#define ROW(n)	dst[(n) * LINE] = *g++
++			ROW(0);  ROW(1);  ROW(2);  ROW(3);
++			ROW(4);  ROW(5);  ROW(6);  ROW(7);
++			ROW(8);  ROW(9);  ROW(10); ROW(11);
++			ROW(12); ROW(13); ROW(14); ROW(15);
++#undef ROW
++		}
++		return;
++	}
++	for (; count; count--, dst++) {
++		const u8 *g = font + (scr_readw(s++) & 0xff) * GLYPH;
++		u8 *d = dst;
++
++		for (i = 0; i < GLYPH; i++, d += LINE) {
++			u8 v = *g++;
++
++			if (attr & ATTR_BOLD)
++				v |= v >> 1;
++			if ((attr & ATTR_UNDERLINE) && i >= GLYPH - 2)
++				v = 0xff;
++			if (attr & ATTR_REVERSE)
++				v = ~v;
++			*d = v;
++		}
++	}
++}
++
++static void atarist_con_putc(struct vc_data *vc, u16 c, unsigned int y,
++			     unsigned int x)
++{
++	atarist_con_putcs(vc, &c, 1, y, x);
++}
++
++static void atarist_con_clear(struct vc_data *vc, unsigned int y,
++			      unsigned int x, unsigned int count)
++{
++	u8 fill = (vc->vc_video_erase_char >> 8) & ATTR_REVERSE ? 0xff : 0;
++	u8 *p = cell_addr(y, x);
++	int i;
++
++	if (!x && count == COLS) {
++		clear_rows(vc, y, 1);
++		return;
++	}
++	for (i = 0; i < GLYPH; i++, p += LINE)
++		memset(p, fill, count);
++}
++
++static void cursor_invert(void)
++{
++	int i;
++
++	for (i = cursor_from; i < GLYPH; i++)
++		cursor_at[i * LINE] ^= 0xff;
++}
++
++static void atarist_con_cursor(struct vc_data *vc, bool enable)
++{
++	if (cursor_at) {
++		cursor_invert();
++		cursor_at = NULL;
++	}
++	if (!enable)
++		return;
++	switch (CUR_SIZE(vc->vc_cursor_type)) {
++	case CUR_NONE:
++		return;
++	case CUR_LOWER_THIRD:
++		cursor_from = GLYPH - GLYPH / 3;
++		break;
++	case CUR_LOWER_HALF:
++		cursor_from = GLYPH / 2;
++		break;
++	case CUR_TWO_THIRDS:
++		cursor_from = GLYPH / 3;
++		break;
++	case CUR_BLOCK:
++		cursor_from = 0;
++		break;
++	default:
++		cursor_from = GLYPH - 2;
++		break;
++	}
++	cursor_at = cell_addr(vc->state.y, vc->state.x);
++	cursor_invert();
++}
++
++static void point_vc_at_cells(struct vc_data *vc)
++{
++	vc->vc_origin = (unsigned long)&cells[top * COLS];
++	vc->vc_visible_origin = vc->vc_origin;
++	vc->vc_scr_end = vc->vc_origin + vc->vc_screenbuf_size;
++}
++
++/*
++ * The whole screen: move the window, or start again at the other end of the
++ * block when it does not fit. The two windows then do not overlap. Part of
++ * the screen: move the pixels here and leave the characters to the VT.
++ */
++static bool atarist_con_scroll(struct vc_data *vc, unsigned int t,
++			       unsigned int b, enum con_scroll dir,
++			       unsigned int n)
++{
++	unsigned int keep = b - t - n, to;
++	unsigned long old = vc->vc_origin;
++	u16 *blank;
++
++	atarist_con_cursor(vc, false);
++
++	if (t || b != ROWS || vc != shown) {
++		if (dir == SM_UP) {
++			move_rows(cell_addr(t, 0), cell_addr(t + n, 0), keep);
++			clear_rows(vc, b - n, n);
++		} else {
++			move_rows(cell_addr(t + n, 0), cell_addr(t, 0), keep);
++			clear_rows(vc, t, n);
++		}
++		return false;
++	}
++
++	if (dir == SM_UP) {
++		if (top + n <= LAST_TOP) {
++			top += n;
++		} else {
++			move_rows(block, cell_addr(n, 0), keep);
++			scr_memmovew(cells, &cells[(top + n) * COLS],
++				     keep * COLS * 2);
++			top = 0;
++		}
++		clear_rows(vc, keep, n);
++		blank = &cells[(top + keep) * COLS];
++	} else {
++		if (top >= n) {
++			top -= n;
++		} else {
++			to = LAST_TOP + n;
++			move_rows(block + to * ROW_BYTES, cell_addr(0, 0), keep);
++			scr_memmovew(&cells[to * COLS], &cells[top * COLS],
++				     keep * COLS * 2);
++			top = LAST_TOP;
++		}
++		clear_rows(vc, 0, n);
++		blank = &cells[top * COLS];
++	}
++	scr_memsetw(blank, vc->vc_video_erase_char, n * COLS * 2);
++	point_vc_at_cells(vc);
++	vc->vc_pos = vc->vc_pos - old + vc->vc_origin;
++	set_base();
++	return true;
++}
++
++/* Only the visible console's characters live in cells[]; see vt.c set_origin(). */
++static bool atarist_con_set_origin(struct vc_data *vc)
++{
++	vc->vc_origin = (unsigned long)&cells[top * COLS];
++	return true;
++}
++
++static void atarist_con_save_screen(struct vc_data *vc)
++{
++	if (vc->vc_origin != (unsigned long)vc->vc_screenbuf)
++		scr_memcpyw((u16 *)vc->vc_screenbuf, (u16 *)vc->vc_origin,
++			    vc->vc_screenbuf_size);
++}
++
++static bool atarist_con_switch(struct vc_data *vc)
++{
++	if (vc != shown) {
++		scr_memcpyw((u16 *)vc->vc_origin, (u16 *)vc->vc_screenbuf,
++			    vc->vc_screenbuf_size);
++		shown = vc;
++	}
++	return true;		/* the VT draws it */
++}
++
++static bool atarist_con_blank(struct vc_data *vc, enum vesa_blank_mode blank,
++			      bool mode_switch)
++{
++	if (blank == VESA_NO_BLANKING)
++		return true;	/* the VT draws it */
++	atarist_con_cursor(vc, false);
++	memset(cell_addr(0, 0), 0xff, ROWS * ROW_BYTES);	/* black */
++	return false;
++}
++
++static int atarist_con_resize(struct vc_data *vc, unsigned int width,
++			      unsigned int height, bool from_user)
++{
++	return width == COLS && height == ROWS ? 0 : -EINVAL;
++}
++
++static void atarist_con_init(struct vc_data *vc, bool init)
++{
++	vc->vc_can_do_color = 0;
++	vc->vc_complement_mask = ATTR_REVERSE << 8;
++	vc->vc_font.height = GLYPH;
++	vc->vc_scan_lines = ROWS * GLYPH;
++	if (init) {
++		vc->vc_cols = COLS;
++		vc->vc_rows = ROWS;
++	} else {
++		vc_resize(vc, COLS, ROWS);
++	}
++}
++
++static void atarist_con_deinit(struct vc_data *vc)
++{
++	if (vc == shown)
++		shown = NULL;
++}
++
++/* __ref: the first call, from con_init(), is the one that frees TOS's screen */
++static const char * __ref atarist_con_startup(void)
++{
++	if (block)
++		return "Atari ST hi-res";
++	block = (u8 *)__get_free_pages(GFP_NOWAIT | __GFP_ZERO, BLOCK_ORDER);
++	if (!block) {
++		conswitchp = &dummy_con;
++		return conswitchp->con_startup();
++	}
++	SHIFTER_BASE_HIGH = (unsigned long)block >> 16;
++	set_base();
++	atarist_release_tos_screen();
++	return "Atari ST hi-res";
++}
++
++const struct consw atarist_con = {
++	.owner			= THIS_MODULE,
++	.con_startup		= atarist_con_startup,
++	.con_init		= atarist_con_init,
++	.con_deinit		= atarist_con_deinit,
++	.con_clear		= atarist_con_clear,
++	.con_putc		= atarist_con_putc,
++	.con_putcs		= atarist_con_putcs,
++	.con_cursor		= atarist_con_cursor,
++	.con_scroll		= atarist_con_scroll,
++	.con_switch		= atarist_con_switch,
++	.con_blank		= atarist_con_blank,
++	.con_resize		= atarist_con_resize,
++	.con_set_origin		= atarist_con_set_origin,
++	.con_save_screen	= atarist_con_save_screen,
++};
