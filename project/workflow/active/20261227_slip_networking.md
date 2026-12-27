@@ -2,7 +2,7 @@
 type: code
 priority: Should Have
 band: later
-depends_on: [mfp_serial_tty, mfp_serial_megaste_run]
+depends_on: [mfp_serial_tty]
 ---
 
 # Networking over SLIP on the MFP serial port
@@ -11,6 +11,7 @@ depends_on: [mfp_serial_tty, mfp_serial_megaste_run]
 | ------- | ---------- |
 | Thought | 2026-12-27 |
 | Backlog | 2026-12-27 |
+| Active  | 2026-12-27 |
 
 ## 2026-12-27: Initial thought
 
@@ -114,3 +115,22 @@ The tty driver (`mfp_serial_tty`) closed on its Hatari results. Its real-hardwar
 error counts and the 64 KB runs with and without RTS/CTS, moved to
 `backlog/20261227_mfp_serial_megaste_run.md`. This item's real-hardware loss criterion needs
 those numbers, so it depends on that item as well.
+
+## 2026-12-27: No longer depends on the Mega STE run
+
+Maintainer's decision: `mfp_serial_megaste_run` comes out of `depends_on`, which reverses the section
+above. Only criterion 5 needs real hardware. The item already keeps Hatari loss (criteria 1 and 2)
+apart from real-hardware loss (criterion 5), so the kernel, the size check and the Hatari host side
+don't have to wait for the machine. Criterion 5 passes on recorded numbers, and its steps join the
+runbook in `backlog/20261227_mfp_serial_megaste_run.md`, so one hardware session covers both items.
+
+## 2026-12-27: Activated
+
+Maintainer: the five acceptance criteria and the out-of-scope list are still accurate, both
+unchanged. Order of work: size first (criterion 4, the riskiest; if the 1024 KB floor can't be held,
+the numbers go to the maintainer before any tool work), then the Hatari slirp script (criteria 1
+and 2), then the steps for the by-hand internet check (criterion 3) and the runbook entry for the
+Mega STE pings (criterion 5).
+
+The baseline for criterion 4 is now **1336 KB** `MemAvailable`, with the MFP tty in the kernel, not
+the 1440 KB the initial thought cites. That leaves 312 KB for networking.

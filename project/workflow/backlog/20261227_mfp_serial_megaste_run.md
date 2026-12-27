@@ -13,7 +13,7 @@ depends_on: [mfp_serial_tty]
 
 ## 2026-12-27: Spun out of the MFP tty driver
 
-At the maintainer's request, criteria 3 and 4 move out of `active/20261227_mfp_serial_tty.md`,
+At the maintainer's request, criteria 3 and 4 move out of `completed/20261227_mfp_serial_tty.md`,
 which closes on what Hatari can show: the driver, the 64 KB pty transfer both ways, and the getty
 login, the last also run by the maintainer on macOS.
 
@@ -29,7 +29,7 @@ went straight to `backlog/`, with no new spar. The code they test has shipped: t
 (`drivers/tty/serial/atarist_mfp.c`, kernel patch 0008), `userland/sertest.c` (`/bin/sertest` on
 the root) and `tools/serial-xfer.py`.
 
-`backlog/20261227_slip_networking.md` depends on this item, because its real-hardware loss
+`active/20261227_slip_networking.md` depends on this item, because its real-hardware loss
 criterion can't expect anything until these numbers exist. The MFPSPD/RSVE spawn-out and the
 urgency of `thoughts/20261227_mfp_irq_priority_split.md` also wait on them.
 
@@ -94,9 +94,9 @@ criterion can expect.
 
 ## References
 
-- `active/20261227_mfp_serial_tty.md`: the driver's design, the receive ring and RTS handling, the
+- `completed/20261227_mfp_serial_tty.md`: the driver's design, the receive ring and RTS handling, the
   Hatari tests.
-- `backlog/20261227_slip_networking.md`: the consumer of the numbers.
+- `active/20261227_slip_networking.md`: the consumer of the numbers.
 - `thoughts/20261227_mfp_irq_priority_split.md`: the remedy if the overrun counts are bad.
 - `project/lessons.md` § "Keep an MFP handler to microseconds".
 
