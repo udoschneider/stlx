@@ -88,10 +88,12 @@ A. Prepare the disk with TOS tools
       2 MB. The installer writes only this partition; it never touches a
       GEM or BGM one.
    2. The TOS partition you install from must be 8 MB or larger (Linux reads
-      it as FAT16 only from that size). Copy LINUX.TTP, VMLINUX.BIN,
-      INSTALL.CPI and ROOT.TGZ into one folder on it: unzip
-      stlx-<version>.zip there (STZip on the ST, or on a PC with the card
-      in a reader), or use the floppy set (E).
+      it as FAT16 only from that size). Put ROOT.TGZ into the root
+      directory of that partition, not into a folder: the installer looks
+      only there. LINUX.TTP, VMLINUX.BIN and INSTALL.CPI go into one
+      folder of your choice on the same partition, or next to ROOT.TGZ.
+      The four files come from stlx-<version>.zip (STZip on the ST, or a PC
+      with the card in a reader) or from the floppy set, section E.
 
 B. Install
    3. From the desktop, open LINUX.TTP (double-click; TOS asks for
@@ -136,7 +138,9 @@ E. Floppies only
 
    Answer Y. When it asks to continue with the next volume, put in the
    next disk and answer Y again. The files land in a folder STLX inside
-   the folder UNARJ.TTP is in; go on with step 3 from there.
+   the folder UNARJ.TTP is in. Move ROOT.TGZ from there into the root
+   directory of the partition (step 2), then go on with step 3 from the
+   STLX folder.
 
 If the TOS partition does not mount, it is probably smaller than 8 MB.
 Sources, build scripts and the design record: the stlx repository.
