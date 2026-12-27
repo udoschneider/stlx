@@ -1,12 +1,7 @@
 ---
 type: code
 priority: Must Have
-band: mvp
 depends_on: [ttp_kernel_loader, tos_installer]
-summary: |
-  TOS hands a TTP at most 125 characters of arguments through the basepage. When a real command
-  line (root=, console=, loader options) outgrows that, read it from a file next to the loader
-  (LINUX.CFG) or honour the ARGV environment protocol instead of adding a second dialog.
 ---
 
 # Loader command line beyond the 125-character basepage limit
@@ -16,6 +11,7 @@ summary: |
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-27 |
 | Active  | 2026-12-27 |
+| Completed | 2026-12-27 |
 
 ## 2026-12-03: Seed from the loader item
 
@@ -127,3 +123,82 @@ cannot be entered on the Mega STE at all (desktop dialog about 53 characters, Em
 
 Promoted and activated in the same session on the maintainer's "promote and implement"; the
 criteria above were written in that round and stand as the contract.
+
+## 2026-12-27: Implementation notes
+
+Commit `c457dd2`. `loader/linux.c`: an all-blank basepage line makes the loader read `LINUX.CFG`
+from the current directory into a 1 KB buffer and join it into a 511-character argument line
+(`#` to end of line dropped, CR, LF and tabs as spaces, runs collapsed), printed as
+`LINUX.TTP: LINUX.CFG: ...`; with no file the usage text names the file. `Dgetpath` gives the
+folder, which becomes `stlxdir=/FOLDER` (backslashes to slashes, `/` for the root) appended to
+the kernel command line in the stub page after the typed or read line; a line that would not fit
+in 255 characters with it is refused. The loader's text grew from 3.5 to 3.9 KB.
+
+`userland/install.sh`: the source search collects `partition:folder` candidates, first the
+loader's folder on every TOS partition, then (only if none) the root directory and the
+first-level folders; one candidate is taken, several are listed and asked about (`force`
+refuses). The toggle is pure hush, line by line with `read -r`, keeping each line's CR: a
+non-comment line with an `initrd=` word gets `# `, a commented line with `root=/dev/` loses the
+`#` and has that word replaced by the target; it requires exactly one of each and no `kernel=`
+on the initrd line, else nothing is written. The TOS partition is remounted read-write for the
+one write, then read-only again, and the file is compared with what was written (`cmp` added to
+the installer's BusyBox). `install=...,cfg` answers the question yes; `force` alone leaves the
+file as it is, so the unattended install still leaves the TOS partition byte-identical.
+
+`tools/build-all.sh` writes `LINUX.CFG` in two shapes (release: install line active; disk.img:
+boot line active) and the README's steps 3 and 7 say "press Return". `tools/dist.sh` and
+`tools/floppy-test.sh` carry seven files. `tools/hatari-ttp-boot.sh` gained `-C` (empty
+parameter line), `-F FILE` (a LINUX.CFG for the boot directory) and `-Q` (the kernel's console
+is the screen: judge by the loader's jump line and the driver). `tools/install-test.sh` gained
+the `folder` run. `docs/boot-handoff.md` documents the appended word.
+
+## 2026-12-27: Close-out
+
+Verification: `tools/build-all.sh` on the committed tree (green, dist included),
+`tools/install-test.sh` with all eleven runs passed, `tools/floppy-test.sh` on the fresh dist
+passed, plus three direct loader runs (file with comments and CR LF; typed line unchanged;
+no file, usage) and a boot of the disk.img contents with an empty parameter line to the prompt.
+
+Acceptance criteria:
+
+- Empty line reads `LINUX.CFG`, joined, comments dropped, CR LF tolerated, the kernel prints the
+  file's line: **verified**, the direct run (`Kernel command line: console=nfcon debug=nfcon
+  stlxdir=/` from a file with a comment line, a trailing comment, a blank line and padded `--`)
+  and the install test's `folder` boot.
+  - No file either: **verified**, the usage run prints "no parameters and no LINUX.CFG in this
+    folder" and names the file.
+- A typed line is used unchanged, the file not read: **verified**, every other run of the install
+  test and the boot tool types its line and none shows the `LINUX.CFG:` print.
+- `stlxdir=<folder>` appended, Unix form, `/` for the root: **verified**, `stlxdir=/` on the
+  GEMDOS drive and the release image, `stlxdir=/STLX` in the `folder` run.
+- ROOT.TGZ from `stlxdir`, else root, else first-level folder, path printed; several listed and
+  asked, refused under force: **verified** for the first path (`folder` run: "source: acsi0p1
+  /STLX/ROOT.TGZ") and the root-directory fallback (every other install run has no `stlxdir`
+  folder beyond `/`); the several-candidates branch is covered by reading only, no run makes two.
+  - `tools/install-test.sh` with the files in `\STLX` and no ROOT.TGZ in the root: **verified**,
+    the `folder` run.
+- The LINUX.CFG swap on yes or `cfg`, every other byte unchanged, checked on the host:
+  **verified**, `folder` run compares the file read with mtools against the expected result,
+  with `root=/dev/acsi0p9` in the fixture rewritten to `acsi0p2`, and the other four files
+  unchanged.
+  - Without yes byte-identical, force included: **verified**, the `install` run's sha256 check.
+  - Two lines not found, nothing written, the line printed: **verified** by reading the toggle's
+    guard; no run exercises it.
+- Booting the installed image with an empty line through the toggled file reaches the prompt:
+  **verified**, the `folder` run's second boot (`-C -Q`, the marker shown on the screen).
+- Zip, floppy set and disk.img carry `LINUX.CFG`, disk.img's with the boot line; README steps 3
+  and 7 say "press Return", typed lines as fallback: **verified**, the zip lists seven files, the
+  floppy test extracted and compared them, `mtype` on disk.img shows `# initrd=` and `root=`
+  active, the README text as rewritten.
+
+Out of scope: menu, timeout, entries, editing in the loader (not touched; the TUI thought keeps
+them); ARGV (not touched); the loader writing the file or an editor shipped (neither); what TOS
+makes of the file Linux wrote (noted for the Mega STE run in
+`thoughts/20261204_real_partitioner_tables.md`). **Confirmed not drifted into.**
+
+Intervention level: **none** (the maintainer answered the sparring questions and said "promote
+and implement"; no correction during the implementation).
+
+Spawn-outs: `thoughts/20261227_loader_tui.md` (the menu), the note in
+`thoughts/20261204_real_partitioner_tables.md`, two entries in `project/lessons.md` (the
+dialog's limit, BusyBox init's default table on no-MMU).

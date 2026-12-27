@@ -36,3 +36,11 @@ refuses), so this is about coverage, not safety. The cheap move: at the Mega STE
 partitioned by CHZPart and by HDDRIVER, if at hand) into `project/reference/` or a test fixture
 directory, and give `acsipart` a host-side mode or a small harness that walks a root-sector file
 against a recorded `/proc/partitions`, so every captured table becomes a regression case.
+
+## 2026-12-27: One more thing for the Mega STE run
+
+`completed/20261227_loader_cmdline_beyond_basepage.md` lets the installer write one file,
+`LINUX.CFG`, onto the TOS partition through Linux's msdos filesystem. In Hatari that partition
+is one our own tool formatted. On the Mega STE: does TOS, with HDDRIVER's or ICD's FAT, read
+the file back as written, and does the desktop still show the folder intact? Check it after the
+first install there, next to the table fixtures.

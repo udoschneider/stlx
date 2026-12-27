@@ -46,7 +46,7 @@ which turns README step 7 into "pick Boot".
 
 Relation to the other loader thoughts:
 
-- `active/20261203_loader_cmdline_beyond_basepage.md` proposed the config file for the
+- `completed/20261227_loader_cmdline_beyond_basepage.md` proposed the config file for the
   125-character basepage limit, gated on evidence. The evidence came, from a stricter limit, the
   dialog's; the config file is this thought's mechanism, and the ARGV route does not help against
   a dialog.
@@ -68,7 +68,7 @@ monitor is not attached; whether the menu should offer a shell-free "install" th
 
 ## 2026-12-27: The config-file slice went ahead
 
-`active/20261203_loader_cmdline_beyond_basepage.md` (promoted today) takes the first two wishes
+`completed/20261227_loader_cmdline_beyond_basepage.md` (promoted today) takes the first two wishes
 in their smallest form: a one-line `LINUX.CFG` read when nothing is typed, the loader's folder
 handed to the kernel, and the installer flipping the file from the install line to the boot line
 after it is done. What stays here: the menu, the timeout, named entries, and the Mega STE

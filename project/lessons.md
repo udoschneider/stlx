@@ -235,3 +235,25 @@ never starts; with `--disk-a IMG --harddrive DIR --auto ...` it starts and reads
 A disk inserted at run time (`hatari-option --disk-a NEXT`) is seen by EmuTOS at the next
 access, so a TOS program's "insert the next disk" pause works headless. (From the distribution
 item, 2026-12-04; `tools/floppy-test.sh`.)
+
+### The desktop's parameter dialog and EmuCON cap a TTP's line well below TOS's 125; a test that writes the basepage never sees it
+
+TOS hands a program up to 125 characters through the basepage, and `tools/hatari-ttp-boot.sh`
+checks exactly that. But a person does not type into the basepage: the desktop's "Open
+Application" dialog on the Mega STE's TOS stops at about 53 characters, and EmuCON's line editor
+at the screen width minus 4 (76 on the mono screen; `cli/cmdedit.c`), so the 79-character boot
+line of the installed system could not be entered on the machine at all while every Hatari run
+passed. A limit on the user's path, not the program's, needs a test on the user's path or a
+number written down next to the program's; here the fix was to move the line into a file
+(`LINUX.CFG`) the loader reads when the dialog is left empty. (From the loader config item,
+2026-12-27; `loader/linux.c`.)
+
+### BusyBox init without an inittab on a no-MMU root respawns shells on tty2-4 forever
+
+A root whose `/sbin/init` is BusyBox and which has no `/etc/inittab` gets BusyBox's built-in
+table: `rcS`, a shell on the console and one each on tty2, tty3 and tty4, log to tty5. On a
+no-MMU kernel `askfirst` is `respawn`, so with no such device nodes the three shells exit at
+once and are started again, and the screen fills with "process '-/bin/sh' (pid N) exited.
+Scheduling for restart." and "can't log to /dev/tty5". It showed the moment a user dropped
+`init=/init` from a boot line to make it fit. Point `/sbin/init` at the init the root is built
+for, so the kernel's fallback finds it. (From the Mega STE run, 2026-12-27; `tools/mkroot.sh`.)
