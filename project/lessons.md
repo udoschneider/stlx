@@ -205,7 +205,9 @@ without console=tty0" measures the drawing of a handful of late lines: 9 ms a li
 console item. A line written from user space costs 0.34 s at 16 MHz, profiled in the BusyBox
 item: fbcon's `SCROLL_MOVE` is `fbcon_redraw_blit`, a cell compare that hands the driver one
 `bmove` per run of equal cells (16 scan lines high), a thousand small `memmove`s per scroll
-instead of one 30 KB move. Measure drawing by typing lines and bracketing them with
+instead of one 30 KB move. (Correction, 2026-12-27: the runs are of *changed* cells; equal cells
+are skipped, so near-identical test lines flatter that path: measure with real text. Patches 0015
+and 0016 replaced it with one move.) Measure drawing by typing lines and bracketing them with
 `/proc/stat` or the profiler, never by the boot time. (From the BusyBox item, 2026-12-03;
 `thoughts/20261203_console_output_cost.md` has the profile.)
 

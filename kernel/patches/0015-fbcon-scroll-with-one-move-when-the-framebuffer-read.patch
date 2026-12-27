@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 21:40:26 +0000
+Subject: [PATCH] fbcon: scroll with one move when the framebuffer reads fast
+
+SCROLL_MOVE goes through fbcon_redraw_blit(), which compares every cell
+with the row it scrolls to and issues a bmove, one text row high, for each
+run of cells that differ: hundreds of small copies per line on a screen of
+real text. When the driver says FBINFO_READS_FAST, move the whole region
+with one full-width bmove, as SCROLL_WRAP_MOVE and SCROLL_PAN_MOVE already
+do when they cannot wrap or pan, and let the VT move its own buffer.
+
+40 lines of dmesg on the Atari ST console, in Hatari: 14.1 s to 6.8 s on a
+Mega STE at 16 MHz, 36.1 s to 15.6 s on an ST at 8 MHz.
+---
+ drivers/video/fbdev/core/fbcon.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/drivers/video/fbdev/core/fbcon.c b/drivers/video/fbdev/core/fbcon.c
+index 9a5d50d69..8ef62533a 100644
+--- a/drivers/video/fbdev/core/fbcon.c
++++ b/drivers/video/fbdev/core/fbcon.c
+@@ -1858,6 +1858,17 @@ static bool fbcon_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
+ 			count = vc->vc_rows;
+ 		switch (fb_scrollmode(p)) {
+ 		case SCROLL_MOVE:
++			/*
++			 * Reads are cheap: one move of the whole region
++			 * instead of a cell compare and a move per run of
++			 * changed cells. The VT then moves its own buffer.
++			 */
++			if (info->flags & FBINFO_READS_FAST) {
++				fbcon_bmove(vc, t + count, 0, t, 0,
++					    b - t - count, vc->vc_cols);
++				__fbcon_clear(vc, b - count, 0, count, vc->vc_cols);
++				break;
++			}
+ 			fbcon_redraw_blit(vc, info, p, t, b - t - count,
+ 				     count);
+ 			__fbcon_clear(vc, b - count, 0, count, vc->vc_cols);
+@@ -1946,6 +1957,17 @@ static bool fbcon_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
+ 			count = vc->vc_rows;
+ 		switch (fb_scrollmode(p)) {
+ 		case SCROLL_MOVE:
++			/*
++			 * Reads are cheap: one move of the whole region
++			 * instead of a cell compare and a move per run of
++			 * changed cells. The VT then moves its own buffer.
++			 */
++			if (info->flags & FBINFO_READS_FAST) {
++				fbcon_bmove(vc, t, 0, t + count, 0,
++					    b - t - count, vc->vc_cols);
++				__fbcon_clear(vc, t, 0, count, vc->vc_cols);
++				break;
++			}
+ 			fbcon_redraw_blit(vc, info, p, b - 1, b - t - count,
+ 				     -count);
+ 			__fbcon_clear(vc, t, 0, count, vc->vc_cols);

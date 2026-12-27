@@ -2,10 +2,9 @@
 type: code
 band: v1.0
 summary: |
-  A line written to the ST console from user space costs 0.34 s at 16 MHz (0.7 s at 8 MHz):
-  fbcon's SCROLL_MOVE is a cell compare that hands the driver one bmove per run of equal cells,
-  so a scroll is 1000 small memmoves instead of one 30 KB move; profiled in the BusyBox item.
-  Decides how usable the shell feels more than the tick does.
+  fbcon's scroll is now one full-width movem copy (patches 0015, 0016): 40 lines of dmesg went
+  from 14.1 s to 5.1 s at 16 MHz and from 36.1 s to 11.1 s at 8 MHz, in Hatari. Open: a run on the
+  Mega STE, and a profile of what is left (tty layer, glyph drawing, tick).
 ---
 
 # Console output costs 0.34 s per line: fbcon's scroll path on the ST framebuffer
@@ -57,6 +56,30 @@ under `tools/shell-drive.py`, the profile scripts are in the BusyBox item's `bui
 
 Not here: the tick (own thought), the exec cost (own thought), scrolling by moving the Shifter
 base (the console item ruled it out: `yres_virtual` cannot exceed the 32 KB).
+
+## 2026-12-27: Lever 3 done, with a movem copy
+
+The maintainer reported it from use: output fast, scrolling very slow. Patch 0015 makes
+`SCROLL_MOVE` one full-width bmove when the driver sets `FBINFO_READS_FAST` (lever 3); patch 0016
+does that copy with `movem` (the idea in lever 2). Lever 1 was not tried.
+
+Seconds to `cat` a 40-line file from the shell, the time of an empty file (1.2 s at 16 MHz, 2.4 to
+2.6 s at 8 MHz) subtracted, XIP root in Hatari:
+
+| Text, machine | Before | 0015 | 0015 + 0016 |
+| --- | --- | --- | --- |
+| `dmesg`, Mega STE 16 MHz | 14.1 | 6.8 | 5.1 |
+| `dmesg`, ST 8 MHz | 36.1 | 15.6 | 11.1 |
+| `ls -l /bin`, Mega STE 16 MHz | 6.8 | 4.9 | 3.9 |
+| `ls -l /bin`, ST 8 MHz | 17.4 | 11.3 | 8.5 |
+
+Correction to the seed section: `fbcon_redraw_blit()` hands the driver one bmove per run of
+*changed* cells and skips equal ones. That is why `dmesg` was slower than `ls -l`, whose columns
+line up, and why a benchmark of near-identical lines hides the cost.
+
+Checked: `fbcon-test.sh`, `shell-test.sh` (xip and ext2), and scrolling up, down and inside a scroll
+region against the old kernel's screen (same text, cursor blink aside). Not run on the Mega STE;
+the remaining time is not profiled.
 
 ## References
 

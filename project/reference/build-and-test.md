@@ -74,6 +74,8 @@ never edit them by hand.
 | 0012 | a program that doesn't fit gets ENOMEM instead of hanging the machine |
 | 0013 | `slhc.c`: no odd-address access on a 68000 |
 | 0014 | timers for `ping`, smaller IPv4 tables |
+| 0015 | fbcon scrolls with one full-width move |
+| 0016 | that move done with `movem` |
 
 ## Changing the userland
 

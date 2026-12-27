@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 21:40:26 +0000
+Subject: [PATCH] m68k: atarist: scroll the console with movem
+
+A whole-line copyarea, which is what a scroll is now, moves each 80-byte
+scan line with two movem pairs instead of memmove()'s move.l loop.
+
+40 lines of dmesg, in Hatari: 6.8 s to 5.1 s on a Mega STE at 16 MHz,
+15.6 s to 11.1 s on an ST at 8 MHz.
+---
+ drivers/video/fbdev/atarist_fb.c | 38 ++++++++++++++++++++++++++++++--
+ 1 file changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/video/fbdev/atarist_fb.c b/drivers/video/fbdev/atarist_fb.c
+index f4feed441..13428670a 100644
+--- a/drivers/video/fbdev/atarist_fb.c
++++ b/drivers/video/fbdev/atarist_fb.c
+@@ -15,7 +15,7 @@
+  * Why own drawing ops rather than the generic cfb_* ones: fbcon redraws the
+  * whole screen on every scroll unless the driver's copyarea is flagged
+  * accelerated (FRAMEBUFFER_CONSOLE_LEGACY_ACCELERATION), and the generic
+- * 1-bpp imageblit works four pixels at a time. Here a scroll is one memmove
++ * 1-bpp imageblit works four pixels at a time. Here a scroll is one block move
+  * and a glyph is sixteen byte stores, which a 68000 can afford. The
+  * byte-aligned paths cover everything fbcon does with an 8-pixel-wide font;
+  * the bit-exact slow paths keep any other request correct.
+@@ -106,6 +106,40 @@ static void mono_fillrect(struct fb_info *info, const struct fb_fillrect *rect)
+ 		}
+ }
+ 
++/*
++ * One scan line, 80 bytes, with movem: a scroll is 384 of these, and movem
++ * moves a long in 16 cycles plus little else, where a move.l loop takes 20
++ * plus the loop. Both addresses are even. %a2 stays out of it.
++ */
++static inline void mono_move_line(u8 *dst, const u8 *src)
++{
++	asm volatile("movem.l	(%0)+,%%d1-%%d7/%%a3-%%a5\n\t"
++		     "movem.l	%%d1-%%d7/%%a3-%%a5,(%1)\n\t"
++		     "movem.l	(%0)+,%%d1-%%d7/%%a3-%%a5\n\t"
++		     "movem.l	%%d1-%%d7/%%a3-%%a5,40(%1)"
++		     : "+a" (src)
++		     : "a" (dst)
++		     : "d1", "d2", "d3", "d4", "d5", "d6", "d7",
++		       "a3", "a4", "a5", "memory");
++}
++
++/* Whole scan lines, in the order that keeps an overlap intact. */
++static noinline void mono_move_lines(u8 *dst, const u8 *src, u32 rows)
++{
++	if (dst <= src) {
++		for (; rows; rows--, src += ST_HIRES_LINE, dst += ST_HIRES_LINE)
++			mono_move_line(dst, src);
++	} else {
++		src += rows * ST_HIRES_LINE;
++		dst += rows * ST_HIRES_LINE;
++		while (rows--) {
++			src -= ST_HIRES_LINE;
++			dst -= ST_HIRES_LINE;
++			mono_move_line(dst, src);
++		}
++	}
++}
++
+ static void mono_copyarea(struct fb_info *info, const struct fb_copyarea *area)
+ {
+ 	u8 *base = info->screen_base;
+@@ -119,7 +153,7 @@ static void mono_copyarea(struct fb_info *info, const struct fb_copyarea *area)
+ 		dst = base + area->dy * ST_HIRES_LINE + (area->dx >> 3);
+ 		if (w == ST_HIRES_LINE) {
+ 			/* a scroll: whole rows, one move */
+-			memmove(dst, src, w * rows);
++			mono_move_lines(dst, src, rows);
+ 		} else if (area->dy <= area->sy) {
+ 			for (; rows--; src += ST_HIRES_LINE, dst += ST_HIRES_LINE)
+ 				memmove(dst, src, w);
