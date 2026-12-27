@@ -86,16 +86,16 @@ the second is answered by criteria 1 and 5.
 
 ## Acceptance criteria
 
-- [ ] Hatari: a `tools/` script connects Hatari's RS232 to a pty with slirp on the other end;
+- [x] Hatari: a `tools/` script connects Hatari's RS232 to a pty with slirp on the other end;
       `sl0` comes up with CSLIP from one command or at boot; `ping -c 20` to slirp's gateway shows
       0 % loss.
-- [ ] Hatari: `nc` on stlx connects by IP through slirp to a listener on the host and exchanges a
+- [x] Hatari: `nc` on stlx connects by IP through slirp to a listener on the host and exchanges a
       line in each direction; runs in CI without internet access.
 - [ ] By hand on the maintainer's machine: a name resolves through slirp's DNS and `nc` / `telnet`
       reaches an internet host by name (towel.blinkenlights.nl is the demo, not the pass
       condition).
-- [ ] With NET, INET, SLIP and the MFP tty in the default kernel and `sl0` up, `MemAvailable` in
-      rootinit on the Mega STE 4 MB configuration is ≥ 1024 KB; the number is recorded.
+- [x] With NET, INET, SLIP and the MFP tty in the default kernel and `sl0` up, `MemAvailable` in
+      rootinit on the Mega STE 4 MB configuration is ≥ 700 KB; the number is recorded.
 - [ ] Mega STE: `ping -c 100` to a host over a null-modem cable at 19200 runs; the loss rate is
       recorded (passes on recorded numbers, not on a threshold).
 
@@ -213,3 +213,98 @@ smaller cushion for allocations that can't wait, such as those in interrupts.
   finish; the cause wasn't looked into.
 - The 1024 KB floor is still missed, by 220 KB. The 234 KB of code deletions estimated above would
   only just reach it, on an optimistic count and before `sl0` is up.
+
+## 2026-12-27: Criteria revision
+
+Maintainer's decision on the step 1 numbers: networking stays in the one default kernel, nugget's
+four memory settings go in as a kernel patch, and the floor drops. 1024 KB would have meant cutting
+deep into the network stack or giving up the disk.
+
+**Criterion 4 updated to:** "With NET, INET, SLIP and the MFP tty in the default kernel and `sl0`
+up, `MemAvailable` in rootinit on the Mega STE 4 MB configuration is ≥ 700 KB; the number is
+recorded." (It was 1024 KB.)
+
+Applied: kernel patch 0010 (the settings: default kernel 1336 → 1568 KB) and 0011 (the networking
+config: 1568 → 804 KB, `vmlinux.bin` 1,439,980 → 2,129,228 bytes), measured on the default build
+with `sl0` not up. For everyone, that is 1336 → 804 KB against the kernel before this item.
+
+## 2026-12-27: Step 2, sl0 in Hatari (criteria 1, 2 and 4)
+
+**The host side: libslirp behind a Python bridge, `tools/slip-host.py`.**
+
+- Classic slirp (1.0.17) speaks SLIP and CSLIP itself, but it is 1990s C that nobody develops, and
+  each host would have to build or package it. Not tried on macOS.
+- libslirp is QEMU's maintained fork and is packaged for Debian/Ubuntu and Homebrew. It handles the
+  hard part, TCP with retransmission. It knows nothing of SLIP, so the bridge adds the framing,
+  RFC 1144 header compression and the ARP replies.
+- Loading it through ctypes keeps the tool one Python file with nothing to compile, the same on both
+  systems. The cost is one library to install, against "standard library only" for the other tools.
+- Hatari's pty or a real port (`--device`), no root. Run on Linux only so far; macOS is criterion 3.
+
+**The ST side:** `slipup` (`userland/slipup.c`) does what slattach, ifconfig and route would, and
+leaves `sliphold` holding the port. `sliphold` is a 136-byte program without a C library; a
+resident BusyBox `slattach` would have cost about 340 KB, `slipup` itself some 100 KB. BusyBox gains
+`ping`, `nc`, `telnet` and `ifconfig` (+16.8 KB).
+
+**`tools/slip-test.sh`** passes in about 40 s, without internet access:
+
+| Check | Result |
+| --- | --- |
+| `ping -c 20 10.0.2.2` | 20 of 20, 0 % loss, 175 ms average |
+| `nc` to a listener on the host | a line in each direction |
+| 16 KB to the ST and back | identical; 243 of 310 packets had compressed headers |
+| `MemAvailable` in rootinit, `sl0` up | **792 KB**, floor 700 (704 before the C library change below) |
+| `-N example.com` (needs internet) | name resolved, HTTP answer received |
+
+**Kernel problems found on the way:**
+
+- `slhc.c` read and wrote the TCP checksum at an odd address: the first compressed packet panicked
+  the 68000 (patch 0013).
+- Out of memory during a program start hung the machine: the OOM killer waits for a lock the starting
+  program holds. nugget had met it; now the program gets ENOMEM (patch 0012).
+- `ping` sent one packet and stopped: without `POSIX_TIMERS` there is no `alarm()`. It is on now,
+  +16 KB, and two smaller IPv4 allocations pay part of it back (patch 0014).
+
+**Cost of the item so far:** `vmlinux.bin` 1,439,948 → 2,145,740 bytes (+689 KB). The floppy set
+grows from two disks to three.
+
+**The installer broke, and the cure was the C library.** With the network stack in the kernel the
+installer first panicked while unpacking its initramfs, then failed in `gunzip` or `tar` with 284 KB
+free but no contiguous 64 KB block, which every BusyBox process needed. The shell test's pipeline in
+a second terminal had failed the same way once in five runs. Splitting the unpack into steps, `sync`
+between them and a larger kernel reserve did not help.
+
+What did, from nugget: `tools/uclibc-build.sh` builds uClibc-ng without threads into its own sysroot,
+and everything links against that. The installer's BusyBox also drops what an install never uses
+(network applets, getty, login, stty, top).
+
+| | before | after |
+| --- | --- | --- |
+| BusyBox data + bss + stack per process | 64,496, a 64 KB block | 31,504, a **32 KB** block |
+| BusyBox bFLT, network applets included | 316,592 | 280,480 bytes (299,808 before the item) |
+| `stlxinit` / `slipup` bFLT | 58,824 / 75,112 | 11,024 / 28,332 bytes |
+| `MemAvailable` in rootinit, `sl0` up | 704 KB | **792 KB** |
+
+**Regression on the rebuilt release, all passed:** `serial-test.sh` with and without `-L`,
+`shell-test.sh` (both root shapes, 16 and 8 MHz), `install-test.sh` (all runs, twice),
+`floppy-test.sh`, `hatari-boot.sh`, `slip-test.sh`. No allocation failure in any log.
+
+## 2026-12-27: Step 3 prepared, the internet by name (criterion 3), for the maintainer
+
+On the Mac, from the stlx checkout, with the new release's `disk.img`:
+
+1. Once: `brew install libslirp`. Python must be of the same architecture as Homebrew (on Apple
+   silicon, an arm64 `python3`).
+2. `python3 tools/slip-host.py -v`. It prints the libslirp version and the link
+   `/tmp/stlx-serial`. If it finds no library: `--lib $(brew --prefix libslirp)/lib/libslirp.dylib`.
+3. Start Hatari as for the serial login, `--rs232-in /tmp/stlx-serial --rs232-out /tmp/stlx-serial`,
+   with `disk.img`. LINUX.CFG must **not** say `getty=ttyS0`.
+4. In the stlx shell:
+
+       slipup
+       ping -c 5 10.0.2.2
+       nc example.com 80
+
+   then type `HEAD / HTTP/1.0`, Return, Return. Pass: a line starting `HTTP/`.
+5. The demo, not the pass condition: `telnet towel.blinkenlights.nl`.
+6. Record here: macOS version, the libslirp version line, and slip-host's last line (Ctrl-C).

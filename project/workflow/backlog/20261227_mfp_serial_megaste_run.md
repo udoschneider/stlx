@@ -113,3 +113,35 @@ criterion can expect.
   changes beyond a bug the run exposes.
 - MFPSPD / RSVE / RS-Speed baud mods, and rates above 19200.
 - The Mega STE / TT SCC.
+
+## 2026-12-27: Run C, SLIP pings, for the networking item's criterion 5
+
+Added so that one hardware session covers both items: criterion 5 of
+`active/20261227_slip_networking.md` is 100 pings over the null-modem cable at 19200, its loss rate
+recorded, no threshold. Do runs A and B first: they need the same cable and a free port, and `slipup`
+keeps the port until `sliphold` is killed. A release from after this date is needed (`slipup` on the
+root). The PC needs libslirp (`apt install libslirp0`).
+
+**Run C, RTS/CTS:**
+
+    PC:  python3 tools/slip-host.py --device /dev/ttyUSB0 --rtscts
+    ST:  slipup
+    ST:  ping -c 100 10.0.2.2
+    ST:  cat /proc/tty/driver/atarist_mfp
+    ST:  ifconfig sl0
+
+**Run D, no flow control** (optional; reboot first, so that the counters start at zero):
+
+    PC:  python3 tools/slip-host.py --device /dev/ttyUSB0
+    ST:  slipup -n
+    ST:  the same three commands
+
+Stop slip-host.py with Ctrl-C after each run; its last line has the `damaged` count.
+
+| Run | CPU | Adapter | pings received of 100 | loss % | rtt min/avg/max ms | ST `oe:` / `fe:` | sl0 RX errors | host packets damaged |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| C, RTS/CTS | 16 MHz cache on | | | | | | | |
+| D, no flow control | 16 MHz cache on | | | | | | | |
+
+If nothing comes back at all, run `ping -s 0`: short packets that get through point to overruns, none
+at all to the cable or the port.

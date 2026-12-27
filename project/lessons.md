@@ -141,6 +141,32 @@ the status register (RSR's BF) itself and serve the byte, with interrupts off. F
 MFP serial driver when a 64 KB transfer stalled at 43 KB; Hatari's IMR emulation was blamed
 first and was right. (From `completed/20261227_mfp_serial_tty.md`.)
 
+### On a 4 MB machine a kernel's cost is what it holds back, not only its code: compare `MemFree` with `MemAvailable`
+
+Sizing networking by code alone gave "can't fit, 210 KB short", and the conclusion was wrong. The
+default `min_free_kbytes` (128 KB) and the watermarks above it held back some 230 KB, one hash table
+took 256 KB and another 32 KB, and idle workqueue rescuers cost about 11 KB each. A gap of 300 KB
+between `MemFree` and `MemAvailable` is the hint. Read the boot log's "hash table entries" lines,
+then see what nugget-linux does for the same subsystem before declaring a limit. (From
+`active/20261227_slip_networking.md`.)
+
+### "Out of memory" with 284 KB free means no contiguous block: shrink the process, not the workload
+
+A no-MMU program starts only if one power-of-two block holds its data, bss and stack. The toolchain's
+threaded uClibc put about 32 KB of tables and buffers into each, so BusyBox needed 64 KB at once and
+failed under fragmentation, on and off, which looks like a flaky test. Reordering the work, `sync` and
+`min_free_kbytes` did nothing; a C library without threads halved the block and everything passed.
+Read the "Normal/DMA: n*4kB ..." line of the failure report before trying cures. (From
+`active/20261227_slip_networking.md`.)
+
+### Generic kernel code still has odd-address accesses; the first use of a driver on a 68000 is the test
+
+`slhc.c` (CSLIP) stores a checksum through a `__sum16 *` at whatever address the bytes before it
+leave. Every CPU that tolerates it hides it, and here ping worked and the first compressed TCP packet
+panicked with an address error. Run the data path a driver is there for, not only its bring-up; then
+`addr2line -fe vmlinux.unstripped PC` and `put_unaligned()`. (From
+`active/20261227_slip_networking.md`.)
+
 ### Measure a subsystem's size with a driver configured in; dead code elimination drops the rest
 
 With `LD_DEAD_CODE_DATA_ELIMINATION`, enabling fbcon, the fb core and a font without any fbdev
