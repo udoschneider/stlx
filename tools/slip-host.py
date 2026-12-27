@@ -386,9 +386,7 @@ def load_libslirp(path):
 class Slirp:
     """libslirp as a source and sink of IPv4 packets."""
 
-    IN, OUT, PRI, ERR, HUP = 1, 2, 4, 8, 16
-    TO_POLL = ((IN, select.POLLIN), (OUT, select.POLLOUT), (PRI, select.POLLPRI))
-    FROM_POLL = TO_POLL + ((ERR, select.POLLERR), (HUP, select.POLLHUP), (ERR, select.POLLNVAL))
+    IN, OUT, PRI = 1, 2, 4      # libslirp's SLIRP_POLL_ bits
 
     def __init__(self, lib, deliver):
         self.lib = lib
@@ -437,16 +435,11 @@ class Slirp:
         self.lib.slirp_input(self.h, frame, len(frame))
 
     def _add_poll(self, fd, events, _):
-        self.fds.append([fd, sum(p for s, p in self.TO_POLL if events & s), 0])
+        self.fds.append([fd, events, 0])
         return len(self.fds) - 1
 
     def _revents(self, idx, _):
-        got = self.fds[idx][2] if 0 <= idx < len(self.fds) else 0
-        out = 0
-        for s, p in self.FROM_POLL:
-            if got & p:
-                out |= s
-        return out
+        return self.fds[idx][2] if 0 <= idx < len(self.fds) else 0
 
     def fill(self):
         self.fds = []
@@ -525,24 +518,25 @@ def main():
     try:
         while True:
             timeout = slirp.fill()
-            poller = select.poll()
-            want = {}
-            for fd, ev, _ in slirp.fds:
-                want[fd] = want.get(fd, 0) | ev
-            for fd, ev in want.items():
-                poller.register(fd, ev)
             if not out and queue:
                 out = queue.pop(0)
-            poller.register(line, select.POLLIN | (select.POLLOUT if out else 0))
-            got = dict(poller.poll(timeout))
+            # select, not poll: macOS's poll has not always worked on ttys
+            r, w, x = select.select(
+                [line] + [fd for fd, ev, _ in slirp.fds if ev & Slirp.IN],
+                ([line] if out else []) + [fd for fd, ev, _ in slirp.fds if ev & Slirp.OUT],
+                [fd for fd, ev, _ in slirp.fds if ev & Slirp.PRI], timeout / 1000)
             for entry in slirp.fds:
-                entry[2] = got.get(entry[0], 0)
-            ev = got.get(line, 0)
-            if ev & select.POLLIN:
+                fd, ev, _ = entry
+                entry[2] = ev & ((Slirp.IN if fd in r else 0) | (Slirp.OUT if fd in w else 0)
+                                 | (Slirp.PRI if fd in x else 0))
+            if line in r:
                 try:
                     data = os.read(line, 4096)
                 except BlockingIOError:
                     data = b""
+                except OSError as e:
+                    say("the line is gone: %s" % e.strerror)
+                    return 1
                 for pkt, damaged in dec.feed(data):
                     vj = pkt[:1] >= b"\x80"
                     ip = None if damaged or not pkt else decomp.decompress(pkt)
@@ -555,10 +549,7 @@ def main():
                     if args.verbose:
                         say("< " + describe(ip) + (" (compressed)" if vj else ""))
                     slirp.input(ip)
-            elif ev & (select.POLLHUP | select.POLLERR):
-                say("the line is gone")
-                return 1
-            if ev & select.POLLOUT and out:
+            if line in w and out:
                 try:
                     out = out[os.write(line, out):]
                 except BlockingIOError:
