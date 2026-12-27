@@ -16,7 +16,7 @@ summary: |
 
 ## 2026-12-27: Initial thought
 
-Split out of the domain-canonicality pass on `backlog/20261227_mfp_serial_tty.md`, at the
+Split out of the domain-canonicality pass on `active/20261227_mfp_serial_tty.md`, at the
 maintainer's choice (separate item, not folded into the tty driver, not "accept losses at a low
 baud").
 
@@ -57,7 +57,7 @@ becomes FAST too.
 
 ## References
 
-- `backlog/20261227_mfp_serial_tty.md`: the consumer whose measurement decides the urgency.
+- `active/20261227_mfp_serial_tty.md`: the consumer whose measurement decides the urgency.
 - `thoughts/20261203_tick_and_wakeup_cost.md`: shortens the stretch, where this item lets serial
   receive preempt it. They complement each other.
 - `completed/20261203_fbcon_st_console.md` § the overrun findings and the removed level-5 variant.

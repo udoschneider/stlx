@@ -10,6 +10,7 @@ band: later
 | ------- | ---------- |
 | Thought | 2026-12-27 |
 | Backlog | 2026-12-27 |
+| Active  | 2026-12-27 |
 
 ## 2026-12-27: Initial thought
 
@@ -107,6 +108,15 @@ Research against primary sources: Linux 2.2.26 `drivers/char/atari_MFPser.c` and
 Maintainer: promote, type code, Should Have. Criteria accepted as drafted. Second pass under the
 domain-canonicality stance, above. `slip_networking` depends on this item; the priority split is a
 sibling, not a dependency: this item ships and measures without it.
+
+## 2026-12-27: Activated
+
+Moved to `active/` the day it was promoted. The four acceptance criteria and the out-of-scope list
+were shown to the maintainer and confirmed unchanged. Order of work: the driver plus the Hatari pty
+loopback script (criterion 1), then getty (2), then the error counters (3). The Mega STE
+measurement (4) is left for the maintainer at the machine, with the commands and the record format
+prepared here. The driver's cost is recorded in KB and as rootinit `MemAvailable`, because it
+counts against the SLIP item's 1024 KB floor.
 
 ## Acceptance criteria
 

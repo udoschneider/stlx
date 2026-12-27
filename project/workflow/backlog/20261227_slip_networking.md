@@ -26,7 +26,7 @@ demo, not a criterion. The binary check is `nc` to a listener on the host.
 
 | Route | Verdict |
 | --- | --- |
-| **CSLIP over the MFP serial port** | Chosen. Small (`slip.c` plus the stack), no pppd, and the only route that runs in Hatari *and* on the real machine. Needs the tty driver (`backlog/20261227_mfp_serial_tty.md`). |
+| **CSLIP over the MFP serial port** | Chosen. Small (`slip.c` plus the stack), no pppd, and the only route that runs in Hatari *and* on the real machine. Needs the tty driver (`active/20261227_mfp_serial_tty.md`). |
 | EtherNEC / NetUSBee (NE2000 on the cartridge port) | Later. One path (NetUSBee uses the same NE2000 driver), mainline `CONFIG_ATARI_ETHERNEC`, polled off MFP Timer D, already named in the initiative. Real hardware only: Hatari has no NE2000, so CI never runs it. Note it uses Timer D, which also clocks the USART. |
 | PPP | Rejected for now: pppd in userland plus `ppp_generic`, more cost than SLIP for nothing these criteria need. |
 | SCSI→Ethernet (DaynaPORT via BlueSCSI/ZuluSCSI) | Parked: no Linux DaynaPORT driver to reuse, polled ACSI shared with the floppy DMA, and the Mega STE needs an ICD-style ACSI→SCSI adapter. |
@@ -67,7 +67,7 @@ the tty, so check what BusyBox offers (`slattach` applet) before writing anythin
 
 ## References
 
-- `backlog/20261227_mfp_serial_tty.md`: the transport, and the MFPSPD spawn-out.
+- `active/20261227_mfp_serial_tty.md`: the transport, and the MFPSPD spawn-out.
 - `backlog/20261203_atari_st_nommu_linux.md`: "Network: later. EtherNEC / NetUSBee …", and
   "Networking (EtherNEC / NetUSBee); own thought when the shell works".
 - `completed/20261203_fbcon_st_console.md`: the 1440 KB `MemAvailable` baseline.
@@ -77,7 +77,7 @@ the tty, so check what BusyBox offers (`slattach` applet) before writing anythin
 
 Maintainer: promote, type code, Should Have, criteria accepted as drafted, then "proceed": no
 separate second-pass round on this item. The domain-canonicality pass on
-`backlog/20261227_mfp_serial_tty.md` covers the transport underneath it. Real-hardware packet loss
+`active/20261227_mfp_serial_tty.md` covers the transport underneath it. Real-hardware packet loss
 depends on that item's Mega STE measurement and on `thoughts/20261227_mfp_irq_priority_split.md`,
 so criterion 5 records numbers rather than setting a threshold. The open questions of the initial
 thought (the STFM and networking; Hatari vs. real-hardware loss stated separately) carry forward;
