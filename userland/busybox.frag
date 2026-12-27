@@ -131,3 +131,12 @@ CONFIG_FEATURE_VI_YANKMARK=y
 CONFIG_FEATURE_VI_SEARCH=y
 CONFIG_FEATURE_VI_USE_SIGNALS=y
 CONFIG_FEATURE_VI_WIN_RESIZE=y
+
+# The serial login (the MFP serial tty item): getty on ttyS0 when the kernel
+# line says getty=ttyS0 (userland/stlxinit.c), login against /etc/passwd
+# (root without a password; the kernel has MULTIUSER for login's setuid),
+# and stty for the line. BusyBox's own crypt, so nothing needs libcrypt.
+CONFIG_GETTY=y
+CONFIG_LOGIN=y
+CONFIG_STTY=y
+CONFIG_USE_BB_CRYPT=y

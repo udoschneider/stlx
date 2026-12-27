@@ -212,3 +212,112 @@ flip buffers. The SLIP floor (1024 KB with NET and `sl0` up) now starts from 135
 Criterion 1: met in Hatari. Criterion 3 is wired up, with counters through `TIOCGICOUNT` and the
 `/proc` line, both printed by sertest; Hatari never raises an error, so the counts are only seen
 non-zero on the machine.
+
+## 2026-12-27: Step 2, getty and login (criterion 2)
+
+Maintainer's decisions: a **real login**, not `getty -n -l /bin/sh`, so the kernel gets
+`CONFIG_MULTIUSER=y` (BusyBox `login` calls `setgid`/`initgroups`/`setuid`, which are ENOSYS
+without it); and the getty runs **only when the kernel line says `getty=ttyS0`**, set in
+`LINUX.CFG`, because a getty from the ext2 root is another copy of BusyBox's text and SLIP needs the
+port.
+
+- `userland/stlxinit.c`: a fourth terminal entry. With `getty=<tty>` in its environment (the kernel
+  hands init the unknown word) it runs `/sbin/getty -L 19200 <tty> vt100` and starts it again
+  one second after the session ends. A missing getty gives up with a message instead of
+  spinning.
+- `userland/busybox.frag`: `GETTY`, `LOGIN`, `STTY`, BusyBox's own crypt (`USE_BB_CRYPT`).
+- `tools/mkroot.sh`: `/dev/ttyS0` (4,64) among the nodes; on the ext2 root `/etc/passwd` with
+  `root::0:0:root:/root:/bin/sh` (no password) and `/etc/group`; `/bin/sertest` for the run on the
+  machine.
+- `tools/serial-test.sh -L` with `tools/serial-login.py`: the installed root's shape (`mkroot -e`)
+  booted with `getty=ttyS0`; from the pty it waits for `login:`, sends `root`, waits for the
+  prompt, runs `stty` (expects `speed 19200 baud`) and `echo ok-$((6*7))` (expects `ok-42`), then
+  `poweroff`. Passed: `login[19]: root login on 'ttyS0'`, `speed 19200 baud; line = 0;`, `ok-42`.
+
+**Found on the way:** the shell's prompt is hush's default `/root # `, on the serial line and the
+console alike: the `PS1="stlx# "` in `/etc/profile` has no effect. It predates this item (the
+console tests never match on the prompt); noted, not fixed.
+
+**Cost of this step:**
+
+| | before | after |
+| --- | --- | --- |
+| `vmlinux.bin` (MULTIUSER) | 1,423,532 | 1,439,948 bytes (**+16.0 KB**) |
+| `MemAvailable` in rootinit | 1352 KB | **1336 KB** (−16 KB) |
+| BusyBox bFLT (getty, login, stty, bb crypt) | 276,076 | 299,808 bytes (**+23.7 KB**) |
+
+The BusyBox growth counts once per running BusyBox process on the ext2 root (a shell, its child,
+the getty), and `INSTALL.CPI` carries it too (busybox-install.frag builds on busybox.frag).
+Since activation the item has cost the kernel +41 KB and rootinit `MemAvailable` 44 KB (1380 →
+1336 KB).
+
+Regression, all on the kernel with patches 0008 and 0009: `tools/shell-test.sh` (both root
+shapes, 16 and 8 MHz), `tools/acsi-root-test.sh`, `tools/build-all.sh`, `tools/install-test.sh`
+(all eleven runs) and `tools/serial-test.sh` passed.
+
+## 2026-12-27: Step 3, the error counters (criterion 3)
+
+Built in step 1: the receive handler counts parity, frame (read from RSR with every byte, since
+frame errors raise no receive error interrupt), overrun (the USART's OE; the byte in the register
+is kept and a `TTY_OVERRUN` marker follows), break (once per break, on the B flag's rising edge)
+and `buf_overrun` (the ring, which cannot overflow by design: it holds the byte in the USART
+instead). serial_core serves them through `TIOCGICOUNT` and `/proc/tty/driver/atarist_mfp`
+(`fe: pe: brk: oe: bo:`, each field shown once it is non-zero). `sertest` prints both, before and
+after a run.
+
+What Hatari can show: the path works end to end, with `TIOCGICOUNT` answering and the `/proc`
+line printed with `tx:` and `rx:`. It cannot show a non-zero error count, because its USART never
+sets PE, FE, OE or B (`rs232.c`: RSR holds only what the driver wrote, plus BF). The non-zero
+counts come from the Mega STE run (criterion 4), where overruns are the expected result at 19200.
+Criterion 3 is closed on that run's numbers, not here.
+
+## 2026-12-27: Step 4 prepared, the Mega STE run (criterion 4), for the maintainer
+
+**Set-up**
+
+- The release from `tools/build-all.sh` installed as usual. The root carries `/bin/sertest`.
+  `LINUX.CFG` without `getty=`, so the port is free. Record whether `cpu=16 cache=on` is set.
+- Cable: a null-modem cable with **RTS/CTS crossed** (a "full handshake" null modem), from the
+  Mega STE's modem port (DB25) to a USB serial adapter on a Linux PC. Record the adapter's chip
+  (FTDI, PL2303, CH340...): how many bytes it sends after CTS drops differs by chip.
+- On the PC, from the stlx checkout: `tools/serial-xfer.py`, and the same BusyBox as on the ST
+  for the file the ST sends:
+
+      head -c 65536 build/busybox/busybox > /tmp/b64
+
+**On the ST, once per boot** (at the shell):
+
+    head -c 65536 /bin/busybox > /root/b64
+
+**Run A, no flow control.** Start the PC side first; it waits up to 10 minutes for the ST:
+
+    PC:  python3 tools/serial-xfer.py --device /dev/ttyUSB0 --baud 19200 --expect /tmp/b64
+    ST:  sertest -r 65536 -s /root/b64
+
+**Run B, RTS/CTS:**
+
+    PC:  python3 tools/serial-xfer.py --device /dev/ttyUSB0 --baud 19200 --rtscts --expect /tmp/b64
+    ST:  sertest -c -r 65536 -s /root/b64
+
+If a direction loses bytes, `sertest` stops waiting after 10 s without a byte (`-t` changes that)
+and goes on to send, and `serial-xfer.py` reports a short count after 15 s without a byte.
+
+**What to record**: one row per run, from the ST's screen (`stlx sertest:` lines) and the PC's
+`serial-xfer:` lines:
+
+| Run | CPU | Adapter | host→ST received of 65536 | CRC match | ST→host | rx bytes/s | overrun | frame | parity | brk | buf_overrun | cts changes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A, no flow control | 16 MHz cache on | | | | | | | | | | | |
+| B, RTS/CTS | | | | | | | | | | | | |
+
+- "host→ST received" and "CRC match": sertest's `received N of 65536 bytes, crc32 X` against
+  serial-xfer's `sending 65536 bytes, crc32 Y`.
+- "ST→host": serial-xfer's `received ... : match` or `MISMATCH` (with the first difference).
+- The error columns: sertest's `errors during the run:` line; `cts` from its `counters after`
+  line (minus `before`).
+- Plus the `stlx sertest: proc:` line, which closes criterion 3 when it shows a non-zero
+  `oe:` (or other) count.
+
+The criterion passes on recorded numbers, not on a threshold. The numbers decide how urgent
+`thoughts/20261227_mfp_irq_priority_split.md` is, and what the SLIP item's real-hardware loss
+criterion can expect.

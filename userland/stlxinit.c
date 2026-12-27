@@ -24,12 +24,19 @@
  * until that terminal is shown, then exits; this process then starts the
  * shell there, and starts a waiter again when that shell exits.
  *
+ * With "getty=ttyS0" on the kernel command line (the kernel hands init a
+ * word it does not know as an environment variable) it also runs BusyBox's
+ * getty on the modem port at 19200 baud, which hands over to login, and
+ * starts it again when the session ends. Off by default: a getty from the
+ * ext2 root is one more copy of BusyBox's text, and SLIP needs the port.
+ *
  * Every line it writes starts with "stlx init:" for tools/shell-test.sh.
  * Built as a bFLT binary with uClibc-ng by tools/userbuild.sh.
  *
  * See project/workflow/completed/20261204_busybox_userland.md, adversarial 1.
  */
 #include <errno.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <string.h>
@@ -50,9 +57,11 @@ struct term {
 	pid_t pid;
 	int shell;		/* what pid is: 1 a shell, 0 a waiter */
 	int off;		/* given up (no node, no VT_WAITACTIVE) */
+	const char *getty;	/* a getty on this port (vt 0), not a shell */
 };
 static struct term terms[] = {
 	{ .dev = "/dev/tty1", .vt = 1 }, { .dev = "/dev/tty2", .vt = 2 }, { .dev = "/dev/tty3", .vt = 3 },
+	{ .vt = 0, .off = 1 },	/* the serial line, when getty= names it */
 };
 #define NTERMS ((int)(sizeof(terms) / sizeof(terms[0])))
 
@@ -125,9 +134,25 @@ static void start(struct term *t, int waiter)
 	static char *const wait_argv[] = { (char *)"stlxinit", (char *)"-w", vt_num, NULL };
 	static char *const envp[] = { (char *)"HOME=/root", (char *)"PATH=/bin:/sbin:/usr/bin",
 				      (char *)"TERM=linux", NULL };
+	static char *getty_argv[] = { (char *)"getty", (char *)"-L", (char *)"19200", NULL,
+				      (char *)"vt100", NULL };
 	pid_t pid;
 
 	vt_num[0] = '0' + t->vt;
+	if (t->getty) {
+		/* getty opens the line and makes the session itself */
+		getty_argv[3] = (char *)t->getty;
+		pid = vfork();
+		if (pid == 0) {
+			execve("/sbin/getty", getty_argv, envp);
+			_exit(errno == ENOMEM ? 112 : 113);
+		}
+		t->pid = pid < 0 ? 0 : pid;
+		t->shell = 1;
+		if (pid > 0)
+			say("getty on ", t->dev);
+		return;
+	}
 	vt_num[1] = '\0';
 	pid = vfork();
 	if (pid < 0) {
@@ -168,6 +193,17 @@ static void ended(struct term *t, int status)
 	int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 
 	t->pid = 0;
+	if (t->getty) {
+		if (code == 112 || code == 113) {
+			say(code == 112 ? "exec /sbin/getty: out of memory for " :
+			    "exec /sbin/getty failed for ", t->dev);
+			t->off = 1;
+			return;
+		}
+		sleep(1);	/* a line that hangs up at once must not spin */
+		start(t, 0);
+		return;
+	}
 	if (t->shell) {
 		if (code == 111 || code == 112 || code == 113)
 			say(code == 111 ? "cannot open " : code == 112 ? "exec /bin/sh: out of memory on " :
@@ -219,8 +255,22 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGUSR1, &sa, NULL);
 	start(&terms[0], 0);
-	for (i = 1; i < NTERMS; i++)
+	for (i = 1; i < NTERMS - 1; i++)
 		start(&terms[i], 1);
+	{
+		/* getty=ttyS0: the device's name without /dev/ */
+		static char dev[32] = "/dev/";
+		struct term *t = &terms[NTERMS - 1];
+		const char *g = getenv("getty");
+
+		if (g && *g && !strchr(g, '/') && strlen(g) < sizeof(dev) - 5) {
+			strcpy(dev + 5, g);
+			t->dev = dev;
+			t->getty = g;
+			t->off = 0;
+			start(t, 0);
+		}
+	}
 	for (;;) {
 		int status;
 		pid_t pid = waitpid(-1, &status, 0);

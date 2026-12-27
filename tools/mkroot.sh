@@ -32,10 +32,12 @@
 #         userland/install.sh as /init, the device nodes for two ACSI
 #         targets with all 15 partitions each, and the mount points. The
 #         loader hands it over as initrd=INSTALL.CPI, no root=.
-# Every shape carries the same /etc/profile. Device nodes: console (5,1),
-# tty0 (4,0), null (1,3), zero (1,5), acsi0 (28,0) and its partitions
-# acsi0p1..acsi0p8 (28,1..8: major 28, the old ACSI major, as
-# drivers/block/atari_acsi.c registers it; minor = target * 16 + partition).
+# Every shape carries the same /etc/profile; the ext2 root also /etc/passwd
+# and /etc/group (root without a password, for login on ttyS0). Device
+# nodes: console (5,1), tty0 (4,0), tty1-3, ttyS0 (4,64, the modem port),
+# null (1,3), zero (1,5), acsi0 (28,0) and its partitions acsi0p1..acsi0p8
+# (28,1..8: major 28, the old ACSI major, as drivers/block/atari_acsi.c
+# registers it; minor = target * 16 + partition).
 #
 # The cpio is written by the kernel build's usr/gen_init_cpio from a list, the
 # way the built-in initramfs is (initramfs/initramfs.list.in).
@@ -76,6 +78,7 @@ nodes='/dev/console c 5 1
 /dev/tty1 c 4 1
 /dev/tty2 c 4 2
 /dev/tty3 c 4 3
+/dev/ttyS0 c 4 64
 /dev/null c 1 3
 /dev/zero c 1 5
 /dev/acsi0 b 28 0'
@@ -101,12 +104,19 @@ stage_ext2() { # DIR/root and DIR/nodes
     ln -s /bin/busybox "$r$p"
   done < "$bb/busybox.links"
   cp "$init" "$r/init" && chmod 755 "$r/init"
+  # the serial check's ST side, for the run on the machine (userland/sertest.c)
+  if [ -f "$here/build/userland/sertest" ]; then
+    cp "$here/build/userland/sertest" "$r/bin/sertest" && chmod 755 "$r/bin/sertest"
+  fi
   # /sbin/init is the kernel's first choice when the command line names no
   # init=: point it at stlxinit, not at BusyBox, whose init without an
   # inittab respawns shells on tty2-4 that this root has no nodes for, a
   # storm of "exited. Scheduling for restart" over the screen
   ln -sf /init "$r/sbin/init"
   printf '%s' "$profile" > "$r/etc/profile"
+  # for login on the serial line (getty=ttyS0): root, no password
+  echo 'root::0:0:root:/root:/bin/sh' > "$r/etc/passwd"
+  echo 'root:x:0:' > "$r/etc/group"
   echo "$nodes" > "$dir/nodes"
   printf 'root: %d KB, %d links, nodes in %s\n' "$(du -sk "$r" | cut -f1)" "$(grep -c . "$bb/busybox.links")" "$dir/nodes"
 }

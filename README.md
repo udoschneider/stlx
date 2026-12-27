@@ -52,7 +52,7 @@ tools/shell-test.sh        # the shell: boot from an ACSI image, type commands,
                            # read their output off screenshots, at 16 and 8 MHz
 tools/serial-test.sh       # the modem port (ttyS0): 64 KB each way between a
                            # pty on the host and userland/sertest.c in Hatari,
-                           # CRC-32 compared on both ends
+                           # CRC-32 compared on both ends; -L logs in over it
 tools/install-test.sh      # the installer: install onto a blank LNX partition,
                            # boot the result twice, the interactive path, every
                            # refusal, an XGM chain; one exit code per case
@@ -140,6 +140,15 @@ drawn on the screen while a key arrives loses the key's byte, and the first
 such message, `random: crng init done`, is fed by the first keystrokes.
 `poweroff` and `reboot` work from the prompt. The decision between the two
 shapes and their numbers are in `project/workflow/`, the BusyBox item.
+
+## The serial port
+
+The modem port is `/dev/ttyS0` (the MFP's USART, 50 to 19200 baud, RTS/CTS).
+With `getty=ttyS0` on the kernel command line (in `LINUX.CFG`) init runs a
+getty on it at 19200 8N1, and `root` logs in without a password. Without
+the word the port is free for other programs. `sertest` on the root and
+`tools/serial-xfer.py` on a PC measure a transfer over a null-modem cable;
+the commands are in `project/workflow/`, the MFP serial tty item.
 
 ## Installing on a machine
 
