@@ -10,10 +10,19 @@
  * the initramfs variant does, in one small process: mount /proc (hush
  * re-executes itself through /proc/self/exe for pipelines and applets),
  * report the time since boot on /dev/console (the NatFeats log in Hatari,
- * the screen on a real machine), then start /bin/sh on /dev/tty0 as a login
+ * the screen on a real machine), then start /bin/sh on /dev/tty1 as a login
  * shell in its own session, and start it again whenever it exits. SIGUSR2,
  * SIGTERM and SIGUSR1, which BusyBox's poweroff, reboot and halt send to
  * PID 1, sync, remount the root read-only and act accordingly.
+ *
+ * Two more virtual terminals, tty2 and tty3 (Alt+F2, Alt+F3 on the ST
+ * keyboard; Alt+F1 returns), each get a shell the first time the console is
+ * switched to them, not before: a shell is a copy of BusyBox's text and
+ * costs about 300 KB whether anyone looks at it or not. The waiting is done
+ * by a child running this same program as "stlxinit -w N" (vfork cannot
+ * block before exec), which opens /dev/ttyN and sleeps in VT_WAITACTIVE
+ * until that terminal is shown, then exits; this process then starts the
+ * shell there, and starts a waiter again when that shell exits.
  *
  * Every line it writes starts with "stlx init:" for tools/shell-test.sh.
  * Built as a bFLT binary with uClibc-ng by tools/userbuild.sh.
@@ -30,8 +39,22 @@
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <linux/vt.h>
 
 static int con = 1;
+
+/* the terminals: the first always has a shell, the others when first shown */
+struct term {
+	const char *dev;
+	int vt;
+	pid_t pid;
+	int shell;		/* what pid is: 1 a shell, 0 a waiter */
+	int off;		/* given up (no node, no VT_WAITACTIVE) */
+};
+static struct term terms[] = {
+	{ .dev = "/dev/tty1", .vt = 1 }, { .dev = "/dev/tty2", .vt = 2 }, { .dev = "/dev/tty3", .vt = 3 },
+};
+#define NTERMS ((int)(sizeof(terms) / sizeof(terms[0])))
 
 static void say(const char *a, const char *b)
 {
@@ -74,7 +97,6 @@ static void report_uptime(void)
 	buf[n] = '\0';
 	buf[strcspn(buf, " \n")] = '\0';
 	say("uptime at init ", buf);
-	say("shell on /dev/tty0", NULL);
 }
 
 static void shutdown(int sig)
@@ -90,47 +112,94 @@ static void shutdown(int sig)
 		pause();
 }
 
-static void spawn_shell(void)
+/*
+ * Start a shell on t, or (waiter) a copy of this program that waits for
+ * t's terminal to be shown. The child's exit status tells what went wrong:
+ * 111 cannot open the device, 112 exec out of memory, 113 exec failed,
+ * 114 VT_WAITACTIVE failed; a waiter exits 0 when its terminal is shown.
+ */
+static void start(struct term *t, int waiter)
 {
-	static char *const argv[] = { (char *)"-sh", NULL };
+	static char *const sh_argv[] = { (char *)"-sh", NULL };
+	static char vt_num[2];
+	static char *const wait_argv[] = { (char *)"stlxinit", (char *)"-w", vt_num, NULL };
 	static char *const envp[] = { (char *)"HOME=/root", (char *)"PATH=/bin:/sbin:/usr/bin",
 				      (char *)"TERM=linux", NULL };
-	int status = 0;
-	pid_t pid = vfork();
+	pid_t pid;
 
+	vt_num[0] = '0' + t->vt;
+	vt_num[1] = '\0';
+	pid = vfork();
 	if (pid < 0) {
 		say("vfork: ", strerror(errno));
+		t->pid = 0;
 		return;
 	}
 	if (pid == 0) {
 		int fd;
 
-		setsid();
-		fd = open("/dev/tty0", O_RDWR);
+		if (!waiter)
+			setsid();
+		fd = open(t->dev, O_RDWR);
 		if (fd < 0)
 			_exit(111);
-		ioctl(fd, TIOCSCTTY, 0);
+		if (!waiter)
+			ioctl(fd, TIOCSCTTY, 0);
 		dup2(fd, 0);
 		dup2(fd, 1);
 		dup2(fd, 2);
 		if (fd > 2)
 			close(fd);
-		execve("/bin/sh", argv, envp);
+		if (waiter)
+			execve("/init", wait_argv, envp);
+		else
+			execve("/bin/sh", sh_argv, envp);
 		_exit(errno == ENOMEM ? 112 : 113);
 	}
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-		;
-	if (WIFEXITED(status) && WEXITSTATUS(status) >= 111)
-		say(WEXITSTATUS(status) == 111 ? "cannot open /dev/tty0" :
-		    WEXITSTATUS(status) == 112 ? "exec /bin/sh: out of memory" : "exec /bin/sh failed", NULL);
-	else
-		say("shell exited with status ", num(WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status)));
+	t->pid = pid;
+	t->shell = !waiter;
+	if (!waiter)
+		say("shell on ", t->dev);
 }
 
-int main(void)
+/* a child has ended: what it was decides what starts next on its terminal */
+static void ended(struct term *t, int status)
+{
+	int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+
+	t->pid = 0;
+	if (t->shell) {
+		if (code == 111 || code == 112 || code == 113)
+			say(code == 111 ? "cannot open " : code == 112 ? "exec /bin/sh: out of memory on " :
+			    "exec /bin/sh failed on ", t->dev);
+		else
+			say("shell exited with status ", num(code >= 0 ? code : -WTERMSIG(status)));
+		if (t->vt == 1) {
+			say("starting the shell again", NULL);
+			sleep(1);
+			start(t, 0);
+		} else {
+			start(t, 1);	/* a shell again when the terminal is next shown */
+		}
+	} else if (code == 0) {
+		start(t, 0);		/* the terminal was shown: its shell */
+	} else {
+		say(code == 111 ? "no node for " : "no virtual terminal switching for ", t->dev);
+		t->off = 1;
+	}
+}
+
+int main(int argc, char **argv)
 {
 	struct sigaction sa = { .sa_handler = shutdown };
-	int fd;
+	int fd, i;
+
+	/* "stlxinit -w N": the waiter, fd 0 is /dev/ttyN (see start) */
+	if (argc == 3 && strcmp(argv[1], "-w") == 0) {
+		if (ioctl(0, VT_WAITACTIVE, argv[2][0] - '0') < 0)
+			_exit(114);
+		_exit(0);
+	}
 
 	fd = open("/dev/console", O_WRONLY);
 	if (fd >= 0)
@@ -149,9 +218,23 @@ int main(void)
 	sigaction(SIGUSR2, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGUSR1, &sa, NULL);
+	start(&terms[0], 0);
+	for (i = 1; i < NTERMS; i++)
+		start(&terms[i], 1);
 	for (;;) {
-		spawn_shell();
-		say("starting the shell again", NULL);
-		sleep(1);
+		int status;
+		pid_t pid = waitpid(-1, &status, 0);
+
+		if (pid < 0) {
+			if (errno == ECHILD) {
+				/* nothing running at all: the first shell at least */
+				sleep(1);
+				start(&terms[0], 0);
+			}
+			continue;
+		}
+		for (i = 0; i < NTERMS; i++)
+			if (terms[i].pid == pid)
+				ended(&terms[i], status);
 	}
 }

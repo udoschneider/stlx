@@ -68,9 +68,14 @@ rm -rf "$dir/root" "$dir/INITRD.CPI" "$dir/INSTALL.CPI" "$dir/ROOT.TGZ" "$dir/no
 profile='export HOME=/root
 export PATH=/bin:/sbin:/usr/bin
 export PS1="stlx# "
+shutdown() { case "$1" in -r) reboot ;; -h|-P|-p|"") poweroff ;; *) echo "usage: shutdown [-h|-r] [now]" ;; esac; }
 '
+# tty1..tty3: the virtual consoles (Alt+F1..F3); tty0 is whichever is shown
 nodes='/dev/console c 5 1
 /dev/tty0 c 4 0
+/dev/tty1 c 4 1
+/dev/tty2 c 4 2
+/dev/tty3 c 4 3
 /dev/null c 1 3
 /dev/zero c 1 5
 /dev/acsi0 b 28 0'
@@ -116,15 +121,20 @@ xip)
   # the ACSI partition on /root, the time since boot on /dev/console (the
   # NatFeats log in Hatari) for the boot-to-prompt number, then the shell on
   # the screen as a login shell (reads /etc/profile), started again when it
-  # exits. poweroff/reboot/halt signal init, which runs the shutdown lines.
+  # exits; the same on tty2 and tty3 (Alt+F2, Alt+F3), started at once here
+  # since the text is shared (the ext2 root's stlxinit starts them when the
+  # console is first switched to them). poweroff/reboot/halt signal init,
+  # which runs the shutdown lines.
   cat > "$dir/inittab" <<'TAB'
 ::sysinit:/bin/mount -t proc proc /proc
 ::sysinit:/bin/dmesg -n 4
 ::sysinit:/bin/mount -t ext2 -o rw /dev/acsi0p2 /root
 ::sysinit:/bin/echo stlx init: uptime at init
 ::sysinit:/bin/cat /proc/uptime
-::sysinit:/bin/echo stlx init: shell on /dev/tty0
-tty0::respawn:-/bin/sh
+::sysinit:/bin/echo stlx init: shell on /dev/tty1
+tty1::respawn:-/bin/sh
+tty2::respawn:-/bin/sh
+tty3::respawn:-/bin/sh
 ::shutdown:/bin/sync
 ::shutdown:/bin/umount /root
 TAB

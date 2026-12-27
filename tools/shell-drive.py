@@ -21,6 +21,7 @@ per line:
   wait-log TEXT          wait until a log line contains TEXT
   type TEXT              type TEXT and Enter on the ST keyboard
   key CHAR               press one key, no Enter (a [YNQA]-style prompt)
+  vt N                   Alt+F<N>: switch the console to virtual terminal N
   wait-screen TEXT       take screenshots until one shows TEXT (decoded with
                          tools/screen-text.py, the kernel's own glyphs)
   shot NAME              keep the last screenshot as NAME.png next to SHOT
@@ -244,6 +245,15 @@ def main(argv):
             h.key(arg)
             h.send("hatari-option --fast-forward on")
             log.say("pressed \"%s\"" % arg)
+        elif op == "vt":
+            h.send("hatari-option --fast-forward off")
+            h.send("hatari-event keydown 56")		# Alt
+            h.send("hatari-event keydown %d" % (58 + int(arg)))	# F1 is 59
+            time.sleep(HOLD_S)
+            h.send("hatari-event keyup %d" % (58 + int(arg)))
+            h.send("hatari-event keyup 56")
+            h.send("hatari-option --fast-forward on")
+            log.say("Alt+F%s" % arg)
         elif op == "hatari":
             h.send("hatari-option " + arg)
             log.say("hatari-option %s" % arg)

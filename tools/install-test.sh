@@ -171,7 +171,7 @@ fi
 # ---- boot2, boot3: the installed root ------------------------------------------
 scenario_boot2() {
   cat <<'EOF'
-wait-log stlx init: shell on /dev/tty0
+wait-log stlx init: shell on /dev/tty1
 wait-screen / #
 type cat /etc/stlx-installed; echo ok-"0"
 wait-screen ok-0
@@ -184,7 +184,7 @@ EOF
 }
 scenario_boot3() {
   cat <<'EOF'
-wait-log stlx init: shell on /dev/tty0
+wait-log stlx init: shell on /dev/tty1
 wait-screen / #
 type cat /root/marker; echo ok-"0"
 wait-screen ok-0
@@ -325,7 +325,7 @@ fi
 # ---- xgm: the chain numbered as the kernel numbers it, installed onto p4 ---------------
 scenario_xgm_boot() {
   cat <<'EOF'
-wait-log stlx init: shell on /dev/tty0
+wait-log stlx init: shell on /dev/tty1
 wait-screen / #
 type cat /etc/stlx-installed; echo ok-"0"
 wait-screen ok-0

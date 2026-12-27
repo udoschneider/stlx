@@ -55,6 +55,8 @@ CONFIG_HUSH_KILL=y
 CONFIG_HUSH_WAIT=y
 CONFIG_HUSH_COMMAND=y
 CONFIG_HUSH_TYPE=y
+# functions: /etc/profile defines shutdown over poweroff and reboot
+CONFIG_HUSH_FUNCTIONS=y
 CONFIG_HUSH_UMASK=y
 CONFIG_FEATURE_SH_MATH=y
 # NOFORK applets (free, echo, pwd, sync) run inside the shell; everything
@@ -106,6 +108,23 @@ CONFIG_HEAD=y
 CONFIG_TAIL=y
 CONFIG_MORE=y
 CONFIG_VI=y
+# The first Mega STE session asked for these (the shell usability item):
+# mkdir, rmdir and touch are NOFORK (run inside hush, no process), the
+# others NOEXEC (a vfork, no exec and no text copy)
+CONFIG_MKDIR=y
+CONFIG_RMDIR=y
+CONFIG_TOUCH=y
+CONFIG_RM=y
+CONFIG_CP=y
+CONFIG_MV=y
+CONFIG_LN=y
+CONFIG_CHMOD=y
+# top: repaints the whole screen, the slow path here, so a long -d is the
+# way to use it; -b -n 1 for one shot, -m for the memory view
+CONFIG_TOP=y
+CONFIG_FEATURE_TOP_INTERACTIVE=y
+CONFIG_FEATURE_TOP_CPU_USAGE_PERCENTAGE=y
+CONFIG_FEATURE_TOPMEM=y
 CONFIG_FEATURE_VI_MAX_LEN=256
 CONFIG_FEATURE_VI_COLON=y
 CONFIG_FEATURE_VI_YANKMARK=y

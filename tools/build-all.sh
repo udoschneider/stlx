@@ -126,8 +126,10 @@ B. Install
 
 C. Boot Linux
    7. Open LINUX.TTP again and press Return. After 8 to 15 s a shell prompt
-      appears; poweroff and reboot work from it. If you answered no in
-      step 5, type the line the installer printed instead:
+      appears; poweroff, reboot and shutdown [-h|-r] work from it. Alt+F2
+      and Alt+F3 open two more terminals (each gets its shell when first
+      shown), Alt+F1 returns. If you answered no in step 5, type the line
+      the installer printed instead:
 
         kernel=VMLINUX.BIN -- root=/dev/acsi0p2 rw rdinit=/none init=/init
 

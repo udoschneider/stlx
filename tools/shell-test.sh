@@ -25,7 +25,9 @@
 #      mapped in place or copied; "Mem" is the private data block and heap),
 #      the shell's /proc/$$/maps, a marker file written to /root, the two
 #      exec timings, vi opened on /etc/profile and quit (the largest applet,
-#      for the stack size), poweroff. One screenshot per command.
+#      for the stack size), then mkdir/touch/ls, "type shutdown", one shot
+#      of top, Alt+F2 with the shell's fd 0 shown on the second terminal, Alt+F1 back, and
+#      poweroff. One screenshot per command.
 #   B. The same image booted again: cat /root/marker must show the marker.
 #   C. Stock ST 8 MHz (-m st -c 8): the prompt, then cat /proc/uptime around
 #      an echo (one exec: the second cat) and around ls -l / (ls plus one
@@ -40,7 +42,7 @@
 # ls output or the free output; 4 an exec failure was seen (ENOMEM, "can't",
 # "Cannot allocate", "re-execute" on a screenshot, "Unable to" from the flat
 # loader in the log); 5 the marker is missing after the reboot; 6 run C
-# failed. With -v both, the first failing variant's code is returned after
+# failed; 7 the virtual terminals did not switch. With -v both, the first failing variant's code is returned after
 # both ran; results.txt is written for whatever ran.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -86,7 +88,7 @@ seq_steps() { # first ok number -> the five commands of the sequence
 }
 scenario_a() {
   cat <<'EOF'
-wait-log stlx init: shell on /dev/tty0
+wait-log stlx init: shell on /dev/tty1
 wait-screen / #
 mark prompt
 type cat /proc/uptime; echo ok-"0"
@@ -115,18 +117,33 @@ type cat /proc/uptime; ls -l /; cat /proc/uptime; echo ok-"16"
 wait-screen ok-16
 shot a16
 type vi /etc/profile
-wait-screen /etc/profile 1/3
+wait-screen /etc/profile 1/
 shot a17
 type :q
 type echo vi-"quit"
 wait-screen vi-quit
 shot a18
+type mkdir /tmp/d; touch /tmp/d/f; ls /tmp/d; type shutdown; ps; echo ok-"19"
+wait-screen ok-19
+shot a19
+type top -b -n 1 | head -n 3; uname -a; echo ok-"20"
+wait-screen ok-20
+shot a20
+vt 2
+wait-screen humble shell
+type echo on-vt-"2"; ls -l /proc/$$/fd/0 | grep -o "tty[0-9]"; echo ok-"21"
+wait-screen ok-21
+shot a21
+vt 1
+type echo back-"1"; echo ok-"22"
+wait-screen ok-22
+shot a22
 type poweroff
 EOF
 }
 scenario_b() {
   cat <<'EOF'
-wait-log stlx init: shell on /dev/tty0
+wait-log stlx init: shell on /dev/tty1
 wait-screen / #
 type cat /root/marker; echo ok-"0"
 wait-screen ok-0
@@ -136,7 +153,7 @@ EOF
 }
 scenario_c() {
   cat <<'EOF'
-wait-log stlx init: shell on /dev/tty0
+wait-log stlx init: shell on /dev/tty1
 wait-screen / #
 mark prompt
 type cat /proc/uptime; echo ok-"0"
@@ -233,6 +250,10 @@ for v in $variants; do
     echo "$v: exec failure: $f" >&2; code=4
   elif ! has "$d/a18.png" "vi-quit"; then
     echo "$v: vi did not open and quit" >&2; code=3
+  elif ! { has "$d/a19.png" "shutdown is a function" && has "$d/a20.png" "Mem:" && has "$d/a20.png" "uClinux atarist"; }; then
+    echo "$v: mkdir/touch/ls, shutdown, top or uname is not as expected (a19, a20)" >&2; code=3
+  elif ! { has "$d/a21.png" "tty2" && has "$d/a22.png" "back-1"; }; then
+    echo "$v: the second virtual terminal did not come up or the first did not come back (a21, a22)" >&2; code=7
   fi
   if [ $code -eq 0 ] && [ -z "$quick" ]; then
     echo "== $v: run B, the same image again: the marker"
