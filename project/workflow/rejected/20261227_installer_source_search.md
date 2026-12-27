@@ -14,6 +14,7 @@ summary: |
 | Stage   | Date       |
 | ------- | ---------- |
 | Thought | 2026-12-27 |
+| Rejected | 2026-12-27 |
 
 ## 2026-12-27: Initial thought
 
@@ -88,3 +89,11 @@ Adversarial:
 - `thoughts/20261227_loader_tui.md`: the loader vision this is the first slice of.
 - `thoughts/20261203_loader_cmdline_beyond_basepage.md`: the desktop's parameter field, which
   this item must not consume.
+
+## 2026-12-27: Rejected
+
+Not declined: folded. In the sparring of the loader config file the maintainer said "loader's
+folder ... same for ROOT.TGZ", and the path-passing word, the installer's search order and the
+test with the files in a subfolder became criteria of `active/20261203_loader_cmdline_beyond_basepage.md`.
+This file keeps the sparring record of the search itself (candidates, ambiguity, case) for that
+item to implement against. Nothing here was rejected on its merits.
