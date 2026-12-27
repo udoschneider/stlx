@@ -1,12 +1,8 @@
 ---
 type: code
+priority: Should Have
 band: later
 depends_on: [mfp_serial_tty]
-summary: |
-  TCP/IP in the default kernel over CSLIP on the MFP serial port: ping to the host and outbound
-  nc/telnet (towel.blinkenlights.nl as the demo) through slirp on the host. Same path in Hatari
-  (RS232 to a pty) and on the Mega STE (null modem, or an ESP SLIP-WiFi router). Memory floor
-  1024 KB MemAvailable on 4 MB. EtherNEC/NetUSBee later.
 ---
 
 # Networking over SLIP on the MFP serial port
@@ -14,6 +10,7 @@ summary: |
 | Stage   | Date       |
 | ------- | ---------- |
 | Thought | 2026-12-27 |
+| Backlog | 2026-12-27 |
 
 ## 2026-12-27: Initial thought
 
@@ -75,3 +72,38 @@ the tty, so check what BusyBox offers (`slattach` applet) before writing anythin
   "Networking (EtherNEC / NetUSBee); own thought when the shell works".
 - `completed/20261203_fbcon_st_console.md`: the 1440 KB `MemAvailable` baseline.
 - Vault: `wiki/Atari ST Networking.md` (EtherNE/EtherNEC, STinG, ClaudeST serial tunnelling).
+
+## 2026-12-27: Promoted to backlog
+
+Maintainer: promote, type code, Should Have, criteria accepted as drafted, then "proceed": no
+separate second-pass round on this item. The domain-canonicality pass on
+`backlog/20261227_mfp_serial_tty.md` covers the transport underneath it. Real-hardware packet loss
+depends on that item's Mega STE measurement and on `thoughts/20261227_mfp_irq_priority_split.md`,
+so criterion 5 records numbers rather than setting a threshold. The open questions of the initial
+thought (the STFM and networking; Hatari vs. real-hardware loss stated separately) carry forward;
+the second is answered by criteria 1 and 5.
+
+## Acceptance criteria
+
+- [ ] Hatari: a `tools/` script connects Hatari's RS232 to a pty with slirp on the other end;
+      `sl0` comes up with CSLIP from one command or at boot; `ping -c 20` to slirp's gateway shows
+      0 % loss.
+- [ ] Hatari: `nc` on stlx connects by IP through slirp to a listener on the host and exchanges a
+      line in each direction; runs in CI without internet access.
+- [ ] By hand on the maintainer's machine: a name resolves through slirp's DNS and `nc` / `telnet`
+      reaches an internet host by name (towel.blinkenlights.nl is the demo, not the pass
+      condition).
+- [ ] With NET, INET, SLIP and the MFP tty in the default kernel and `sl0` up, `MemAvailable` in
+      rootinit on the Mega STE 4 MB configuration is ≥ 1024 KB; the number is recorded.
+- [ ] Mega STE: `ping -c 100` to a host over a null-modem cable at 19200 runs; the loss rate is
+      recorded (passes on recorded numbers, not on a threshold).
+
+## Out of scope
+
+- EtherNEC / NetUSBee (NE2000 on the cartridge port).
+- PPP.
+- DaynaPORT / SCSI→Ethernet.
+- Anything listening: telnetd, inetd, ptys.
+- IPv6.
+- MFPSPD / RSVE speeds.
+- The ESP8266/ESP32 SLIP-to-WiFi router (a demo, not a criterion).

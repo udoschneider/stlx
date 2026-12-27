@@ -13,7 +13,7 @@ band: later
 
 ## 2026-12-27: Initial thought
 
-Split out of the networking spar (`thoughts/20261227_slip_networking.md`) on the maintainer's
+Split out of the networking spar (`backlog/20261227_slip_networking.md`) on the maintainer's
 call: networking runs over SLIP on the MFP serial port, and stlx has no tty driver for that port.
 The "MFP serial console" the kernel has today is a write-only early console. Mainline dropped the
 Atari MFP and SCC tty drivers long ago, so this one is new code.
@@ -68,7 +68,7 @@ measured loss rate at 19200 on the Mega STE.
 
 ## References
 
-- `thoughts/20261227_slip_networking.md`: the consumer, depends on this item.
+- `backlog/20261227_slip_networking.md`: the consumer, depends on this item.
 - `project/lessons.md` § "An edge-triggered MFP over a level line", § "Keep an MFP handler to
   microseconds".
 - `completed/20261203_fbcon_st_console.md`: level-6 printk flush cost, the IKBD handler pattern.
