@@ -134,3 +134,48 @@ Mega STE pings (criterion 5).
 
 The baseline for criterion 4 is now **1336 KB** `MemAvailable`, with the MFP tty in the kernel, not
 the 1440 KB the initial thought cites. That leaves 312 KB for networking.
+
+## 2026-12-27: Step 1, the size: the 1024 KB floor can't be held (criterion 4)
+
+Measured with `tools/acsi-root-test.sh -o "cpu=16 cache=on"` (Hatari, Mega STE, 4 MB), rootinit's
+`MemAvailable`, the serial port closed and **`sl0` not up**, so the networking rows are upper bounds
+for the criterion. No kernel source was changed; the candidates are `.config` variants of the default
+kernel in their own output directories.
+
+| Kernel | `vmlinux.bin` | `MemAvailable` | below the baseline |
+| --- | --- | --- | --- |
+| default, no NET (baseline) | 1,439,948 | **1336 KB** | |
+| NET, INET, SLIP, CSLIP | 2,129,356 (+673 KB) | **328 KB** | −1008 KB |
+| the same, config trimmed | 2,129,228 (+673 KB) | **580 KB** | −756 KB |
+
+- Both candidates leave out IPv6, `PACKET`, `UNIX`, netfilter, wireless, Ethernet drivers,
+  `ETHTOOL_NETLINK` and `INET_DIAG`; `BASE_SMALL` was already on.
+- The trimmed one adds `INET_TABLE_PERTURB_ORDER=8` (the default 16 allocates a 256 KB table at
+  boot, which is the whole gain) and Reno instead of CUBIC.
+- After that no config switch of any size is left. `NET` selects `BPF`; the ethtool ioctl,
+  nexthop, generic netlink and GRO have no switch.
+
+**Where it goes** (symbol sizes against the baseline): `net/ipv4` 316 KB, `net/core` 201 KB, netlink
+28 KB, ethtool 22 KB, the BPF interpreter 15 KB. SLIP and VJ compression together are 7 KB. The cost
+is the TCP/IP stack, not the transport, so Ethernet or PPP would cost the same.
+
+**Would patches rescue it? No.** An estimate, not a build: deleting ethtool, BPF and socket filters,
+nexthop, all of netlink, GRO/GSO, ARP and neighbour, IGMP, siphash, the flow dissector, TCP metrics
+and fast open, IP options and fragments saves 239,221 bytes. Some of those the stack needs, so
+that is optimistic. It gives about 580 + 234 = **814 KB**, still 210 KB short, and leaves a private
+fork of the network stack to carry.
+
+**Is the 580 KB kernel usable?** `tools/shell-test.sh -q` on it (a copy pointed at that kernel):
+
+- ext2 root: one shell with its commands, vi and `top | head` works. After the sequence `free` shows
+  416 KB free, 176 KB available. A pipeline in a **second** shell on tty2 fails for memory
+  (`nommu: Allocation of length 65536 ... failed`), so the test fails with exit 4. The default
+  kernel passes it.
+- initramfs root: fails earlier (three shells from the start, plus the initramfs itself in RAM).
+
+BusyBox's `slattach` stays resident to hold the line discipline. From the ext2 root that is one more
+copy of BusyBox's text (about 340 KB), which doesn't fit next to a shell and `ping`. The line would
+need a small program of its own.
+
+Work stops here for the maintainer's decision, before any tool work. The activation's order of work
+says so, and the initial thought named the choice: trimming, or a separate image.
