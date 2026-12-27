@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 19:44:12 +0000
+Subject: [PATCH] m68k: atarist: IPv4 networking over SLIP and CSLIP
+
+NET, INET, SLIP and VJ header compression in the default kernel, for ttyS0.
+No IPv6, no packet or unix sockets, no netfilter, no Ethernet drivers.
+The port perturbation table gets 256 entries instead of 65536 (256 KB), and
+Reno is the only congestion control.
+
+vmlinux.bin grows from 1,439,980 to 2,129,228 bytes (+673 KB), nearly all
+of it the IPv4 stack; MemAvailable in the stlx ACSI root's init drops from
+1568 to 804 KB.
+---
+ arch/m68k/configs/atarist_defconfig | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+index ef11101a6..f9549b382 100644
+--- a/arch/m68k/configs/atarist_defconfig
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -47,8 +47,26 @@ CONFIG_BINFMT_FLAT=y
+ # CONFIG_COREDUMP is not set
+ CONFIG_SLUB_TINY=y
+ # CONFIG_VM_EVENT_COUNTERS is not set
++CONFIG_NET=y
++CONFIG_INET=y
++CONFIG_INET_TABLE_PERTURB_ORDER=8
++# CONFIG_INET_DIAG is not set
++CONFIG_TCP_CONG_ADVANCED=y
++# CONFIG_TCP_CONG_BIC is not set
++# CONFIG_TCP_CONG_CUBIC is not set
++# CONFIG_TCP_CONG_WESTWOOD is not set
++# CONFIG_TCP_CONG_HTCP is not set
++# CONFIG_IPV6 is not set
++# CONFIG_WIRELESS is not set
++# CONFIG_ETHTOOL_NETLINK is not set
+ # CONFIG_FW_LOADER is not set
+ CONFIG_BLK_DEV_ATARI_ACSI=y
++CONFIG_NETDEVICES=y
++# CONFIG_NET_CORE is not set
++# CONFIG_ETHERNET is not set
++# CONFIG_WLAN is not set
++CONFIG_SLIP=y
++CONFIG_SLIP_COMPRESSED=y
+ CONFIG_INPUT_KEYBOARD=y
+ # CONFIG_KEYBOARD_ATKBD is not set
+ CONFIG_KEYBOARD_ATARIST=y
+@@ -67,6 +85,7 @@ CONFIG_MSDOS_FS=y
+ CONFIG_PROC_FS=y
+ # CONFIG_SYSCTL is not set
+ # CONFIG_SYSFS is not set
++# CONFIG_NETWORK_FILESYSTEMS is not set
+ CONFIG_NLS_CODEPAGE_437=y
+ CONFIG_NLS_ISO8859_1=y
+ # CONFIG_SYMBOLIC_ERRNAME is not set

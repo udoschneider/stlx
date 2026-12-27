@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 19:42:07 +0000
+Subject: [PATCH] m68k: atarist: smaller reserves and tables for 4 MB
+
+nugget-linux's levers for the Mac Plus, applied where they hold on a
+machine with a disk:
+
+- min_free_kbytes 48 instead of 128: the usual floor and the watermarks
+  above it hold back some 230 KB of the 2.6 MB. The cost is a smaller
+  cushion for atomic allocations.
+- the TCP metrics hash with 16 slots instead of 8192 (32 KB);
+- rhashtables start at 4 buckets instead of 64 and grow (netlink makes one
+  a protocol);
+- no thread for the high priority worker pool: with one CPU its work goes
+  to the normal pool.
+
+nugget also drops the workqueue rescuers. Not here: it has no block
+devices, while writeback to the ACSI disk may need them to make progress.
+
+MemAvailable in the stlx ACSI root's init rises from 1336 to 1568 KB
+without networking, and from 580 to 804 KB with it.
+---
+ kernel/workqueue.c     | 10 ++++++++++
+ lib/rhashtable.c       |  5 +++++
+ mm/page_alloc.c        |  9 +++++++++
+ net/ipv4/tcp_metrics.c |  2 ++
+ 4 files changed, 26 insertions(+)
+
+diff --git a/kernel/workqueue.c b/kernel/workqueue.c
+index c1cb328bc..c1efba6ee 100644
+--- a/kernel/workqueue.c
++++ b/kernel/workqueue.c
+@@ -5903,6 +5903,13 @@ static struct workqueue_struct *__alloc_workqueue(const char *fmt,
+ 			return NULL;
+ 	}
+ 
++	/*
++	 * Atari ST: one CPU, so high priority work goes to the normal pool
++	 * and the high priority pool needs no thread (see workqueue_init).
++	 */
++	if (IS_ENABLED(CONFIG_ATARI_ST) && !(flags & WQ_BH))
++		flags &= ~WQ_HIGHPRI;
++
+ 	/* see the comment above the definition of WQ_POWER_EFFICIENT */
+ 	if ((flags & WQ_POWER_EFFICIENT) && wq_power_efficient)
+ 		flags = (flags & ~WQ_PERCPU) | WQ_UNBOUND;
+@@ -8335,6 +8342,9 @@ void __init workqueue_init(void)
+ 	for_each_online_cpu(cpu) {
+ 		for_each_cpu_worker_pool(pool, cpu) {
+ 			pool->flags &= ~POOL_DISASSOCIATED;
++			/* unused: see __alloc_workqueue */
++			if (IS_ENABLED(CONFIG_ATARI_ST) && pool->attrs->nice < 0)
++				continue;
+ 			BUG_ON(!create_worker(pool));
+ 		}
+ 	}
+diff --git a/lib/rhashtable.c b/lib/rhashtable.c
+index 6362896e4..bc18790dd 100644
+--- a/lib/rhashtable.c
++++ b/lib/rhashtable.c
+@@ -28,7 +28,12 @@
+ #include <linux/export.h>
+ #include <linux/workqueue.h>
+ 
++#ifdef CONFIG_ATARI_ST
++/* tables start small and grow: netlink makes 32, nearly all unused */
++#define HASH_DEFAULT_SIZE	4UL
++#else
+ #define HASH_DEFAULT_SIZE	64UL
++#endif
+ #define HASH_MIN_SIZE		4U
+ 
+ union nested_table {
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 8714425ff..68cc05bf4 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -6773,6 +6773,15 @@ void calculate_min_free_kbytes(void)
+ 	lowmem_kbytes = nr_free_buffer_pages() * (PAGE_SIZE >> 10);
+ 	new_min_free_kbytes = int_sqrt(lowmem_kbytes * 16);
+ 
++	/*
++	 * Atari ST: 4 MB at most. The usual floor of 128 KB and the
++	 * watermarks above it hold back some 230 KB that programs need.
++	 */
++	if (IS_ENABLED(CONFIG_ATARI_ST)) {
++		min_free_kbytes = 48;
++		return;
++	}
++
+ 	if (new_min_free_kbytes > user_min_free_kbytes)
+ 		min_free_kbytes = clamp(new_min_free_kbytes, 128, 262144);
+ 	else
+diff --git a/net/ipv4/tcp_metrics.c b/net/ipv4/tcp_metrics.c
+index dc0c081fc..81ae2dc10 100644
+--- a/net/ipv4/tcp_metrics.c
++++ b/net/ipv4/tcp_metrics.c
+@@ -1022,6 +1022,8 @@ static void __init tcp_metrics_hash_alloc(void)
+ 	if (!slots) {
+ 		if (totalram_pages() >= 128 * 1024)
+ 			slots = 16 * 1024;
++		else if (IS_ENABLED(CONFIG_ATARI_ST))
++			slots = 16;	/* 64 bytes, not 32 KB */
+ 		else
+ 			slots = 8 * 1024;
+ 	}

@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 20:08:04 +0000
+Subject: [PATCH] m68k: atarist: timers for ping, smaller IPv4 allocations
+
+POSIX_TIMERS, which also provides alarm() and setitimer(): BusyBox's ping
+sends its second packet from a SIGALRM (+16 KB of kernel). To pay for some
+of it: 256 IP ident buckets instead of 2048 (2 KB instead of 16), and no
+rescuer thread for the queue that frees a namespace's IP fragments.
+
+With sl0 up, MemAvailable in the stlx root's init is 704 KB.
+---
+ arch/m68k/configs/atarist_defconfig |  1 -
+ net/ipv4/inet_fragment.c            | 10 +++++++++-
+ net/ipv4/route.c                    |  4 ++--
+ 3 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/arch/m68k/configs/atarist_defconfig b/arch/m68k/configs/atarist_defconfig
+index f9549b382..43cd289a7 100644
+--- a/arch/m68k/configs/atarist_defconfig
++++ b/arch/m68k/configs/atarist_defconfig
+@@ -14,7 +14,6 @@ CONFIG_EXPERT=y
+ # CONFIG_ADVISE_SYSCALLS is not set
+ # CONFIG_MEMBARRIER is not set
+ # CONFIG_FUTEX is not set
+-# CONFIG_POSIX_TIMERS is not set
+ # CONFIG_RSEQ is not set
+ # CONFIG_CROSS_MEMORY_ATTACH is not set
+ # CONFIG_KALLSYMS is not set
+diff --git a/net/ipv4/inet_fragment.c b/net/ipv4/inet_fragment.c
+index 0b8d22ffa..fdda5e85a 100644
+--- a/net/ipv4/inet_fragment.c
++++ b/net/ipv4/inet_fragment.c
+@@ -209,7 +209,15 @@ static struct workqueue_struct *inet_frag_wq;
+ 
+ static int __init inet_frag_wq_init(void)
+ {
+-	inet_frag_wq = create_workqueue("inet_frag_wq");
++	/*
++	 * Atari ST: without WQ_MEM_RECLAIM, so without a rescuer thread idle
++	 * for good; this only frees a network namespace's fragments, on which
++	 * no writeback waits.
++	 */
++	if (IS_ENABLED(CONFIG_ATARI_ST))
++		inet_frag_wq = alloc_workqueue("inet_frag_wq", WQ_PERCPU, 1);
++	else
++		inet_frag_wq = create_workqueue("inet_frag_wq");
+ 	if (!inet_frag_wq)
+ 		panic("Could not create inet frag workq");
+ 	return 0;
+diff --git a/net/ipv4/route.c b/net/ipv4/route.c
+index 1d8fcd19e..161b328d8 100644
+--- a/net/ipv4/route.c
++++ b/net/ipv4/route.c
+@@ -3766,8 +3766,8 @@ int __init ip_rt_init(void)
+ 					      HASH_ZERO,
+ 					      NULL,
+ 					      &ip_idents_mask,
+-					      2048,
+-					      256*1024);
++					      IS_ENABLED(CONFIG_ATARI_ST) ? 256 : 2048,
++					      IS_ENABLED(CONFIG_ATARI_ST) ? 256 : 256*1024);
+ 
+ 	ip_idents = idents_hash;
+ 

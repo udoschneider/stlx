@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 19:52:01 +0000
+Subject: [PATCH] nommu: fail a program's allocation instead of waiting for the
+ OOM killer
+
+do_mmap() holds nommu_region_sem across the allocation of a program's
+memory. A process the OOM killer picks needs that semaphore to exit
+(delete_vma()), so an allocation that waits for the killer waits for ever,
+and so does everything behind it: seen on the 4 MB Atari ST as a dead
+machine when a pipeline ran out of memory. __GFP_RETRY_MAYFAIL still
+reclaims page cache but never calls the killer: the program, or its exec,
+gets ENOMEM. nugget-linux has the same fix with __GFP_NORETRY, for a
+system without a disk cache to reclaim.
+---
+ mm/nommu.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/mm/nommu.c b/mm/nommu.c
+index 6e0f9c7da..1aa4de8c0 100644
+--- a/mm/nommu.c
++++ b/mm/nommu.c
+@@ -956,7 +956,14 @@ static int do_mmap_private(struct vm_area_struct *vma,
+ 	if (sysctl_nr_trim_pages && total - point >= sysctl_nr_trim_pages)
+ 		total = point;
+ 
+-	base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL);
++	/*
++	 * do_mmap() holds nommu_region_sem here, and a process the OOM killer
++	 * stops needs it to exit (delete_vma()): waiting for the killer would
++	 * hang this program and everything behind it. RETRY_MAYFAIL reclaims
++	 * page cache but never calls the killer; the program gets ENOMEM.
++	 */
++	base = alloc_pages_exact(total << PAGE_SHIFT,
++				 GFP_KERNEL | __GFP_RETRY_MAYFAIL);
+ 	if (!base)
+ 		goto enomem;
+ 

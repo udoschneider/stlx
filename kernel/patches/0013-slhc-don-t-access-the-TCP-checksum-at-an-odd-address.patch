@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Sun, 27 Dec 2026 20:08:04 +0000
+Subject: [PATCH] slhc: don't access the TCP checksum at an odd address
+
+The checksum follows a one-byte change mask and, in some packets, the
+connection number, so it sits at an odd address in half of the compressed
+headers. slhc_compress() and slhc_uncompress() went through a __sum16
+pointer, which a 68000 answers with an address error: the first compressed
+packet over sl0 panicked the Atari ST. Use the unaligned helpers, as the
+file already does for the IP checksum.
+---
+ drivers/net/slip/slhc.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/slip/slhc.c b/drivers/net/slip/slhc.c
+index 1a9b27d5e..a259b6d0a 100644
+--- a/drivers/net/slip/slhc.c
++++ b/drivers/net/slip/slhc.c
+@@ -463,7 +463,7 @@ slhc_compress(struct slcompress *comp, unsigned char *icp, int isize,
+ 		*cpp = ocp;
+ 		*cp++ = changes;
+ 	}
+-	*(__sum16 *)cp = csum;
++	put_unaligned(csum, (__sum16 *)cp);
+ 	cp += 2;
+ /* deltaS is now the size of the change section of the compressed header */
+ 	memcpy(cp,new_seq,deltaS);	/* Write list of deltas */
+@@ -543,7 +543,7 @@ slhc_uncompress(struct slcompress *comp, unsigned char *icp, int isize)
+ 
+ 	if (cp + 2 > end)
+ 		goto bad;
+-	thp->check = *(__sum16 *)cp;
++	thp->check = get_unaligned((__sum16 *)cp);
+ 	cp += 2;
+ 
+ 	thp->psh = (changes & TCP_PUSH_BIT) ? 1 : 0;
