@@ -58,7 +58,8 @@ What the kernel does with it (`config_BSP`, before any memory is allocated):
   `COMMAND_LINE_SIZE`, 256 bytes), and it **replaces** `CONFIG_BOOTPARAM_STRING`,
   which is the fallback when no handoff is present, and also when the handoff's
   line is empty. The loader passes the typed line, or the joined lines of
-  `LINUX.CFG` when nothing was typed, and appends one word of its own,
+  `LINUX.CFG` when nothing was typed (of the named file when the typed line
+  is one word without `=`, such as `INSTALL.CFG`), and appends one word of its own,
   `stlxdir=/FOLDER`: the directory it was started from in Unix form without
   the drive (`/` for the root directory). The kernel does not know the word
   and hands it to init as an environment variable, which is how the

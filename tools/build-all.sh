@@ -21,8 +21,10 @@
 #   ROOT.TGZ      the ext2 root, which the installer unpacks onto the partition
 #   README.TXT    the install steps, in TOS terms, CR LF line ends
 #   LINUX.CFG     LINUX.TTP's parameters when started without any: the
-#                 install line active, the boot line commented (disk.img's
-#                 copy the other way round, its root being installed)
+#                 boot line of the installed system (root=/dev/acsi0p2; the
+#                 installer corrects the partition if it wrote another one)
+#   INSTALL.CFG   the install line: LINUX.TTP started with the parameter
+#                 INSTALL.CFG boots the installer
 #   disk.img      an ACSI image with these files on a FAT partition and the
 #                 root already installed on an LNX partition: write it to an
 #                 SD card for ACSI2STM / UltraSatan and boot, no installer
@@ -69,7 +71,7 @@ step "BusyBox for the installer" "$here/tools/busybox-build.sh" -f "$here/userla
 step "the ext2 root and ROOT.TGZ" "$here/tools/mkroot.sh" -t "$here/build/release-root"
 step "the install initramfs" "$here/tools/mkroot.sh" -i "$here/build/release-install"
 
-rm -f "$out"/LINUX.TTP "$out"/VMLINUX.BIN "$out"/INSTALL.CPI "$out"/ROOT.TGZ "$out"/README.TXT "$out"/LINUX.CFG "$out"/disk.img "$out"/sizes.txt
+rm -f "$out"/LINUX.TTP "$out"/VMLINUX.BIN "$out"/INSTALL.CPI "$out"/ROOT.TGZ "$out"/README.TXT "$out"/LINUX.CFG "$out"/INSTALL.CFG "$out"/disk.img "$out"/sizes.txt
 cp "$here/build/loader/LINUX.TTP" "$out/LINUX.TTP" &&
 cp "$here/build/kbuild-st/vmlinux.bin" "$out/VMLINUX.BIN" &&
 cp "$here/build/release-install/INSTALL.CPI" "$out/INSTALL.CPI" &&
@@ -86,10 +88,10 @@ and a TOS partitioning tool (CHZPart, HDDRIVER, ICD) if the disk has no free
 partition yet.
 
 The files: LINUX.TTP starts the kernel, VMLINUX.BIN, from TOS. Started
-without parameters it takes them from LINUX.CFG in its folder, which comes
-set up for the install (INSTALL.CPI is the installer) and holds the boot
-line as a comment; the installer swaps the two when it is done. ROOT.TGZ is
-the Linux root the installer unpacks.
+without parameters it takes them from LINUX.CFG in its folder, which boots
+the installed system. Started with the parameter INSTALL.CFG it takes them
+from that file instead, which boots the installer (INSTALL.CPI). ROOT.TGZ
+is the Linux root the installer unpacks.
 
 A. Prepare the disk with TOS tools
    1. Make a partition for Linux with your partitioning tool and give it the
@@ -98,18 +100,19 @@ A. Prepare the disk with TOS tools
       GEM or BGM one, except LINUX.CFG in step 5 if you say yes.
    2. The TOS partition you install from must be 8 MB or larger (Linux reads
       it as FAT16 only from that size). Copy LINUX.TTP, VMLINUX.BIN,
-      INSTALL.CPI, ROOT.TGZ and LINUX.CFG into one folder on it (STLX,
-      say), from stlx-<version>.zip (STZip on the ST, or a PC with the card
-      in a reader) or from the floppy set, section E.
+      INSTALL.CPI, ROOT.TGZ, LINUX.CFG and INSTALL.CFG into one folder on
+      it (STLX, say), from stlx-<version>.zip (STZip on the ST, or a PC
+      with the card in a reader) or from the floppy set, section E.
 
 B. Install
-   3. From the desktop, open LINUX.TTP (double-click) and press Return in
-      the parameter dialog: it reads LINUX.CFG and boots the installer. On
-      a Mega STE, to install at 16 MHz, remove the # before "cpu=16
-      cache=on" in LINUX.CFG with a text editor first, or type into the
-      dialog
+   3. From the desktop, open LINUX.TTP (double-click), type
 
-        kernel=VMLINUX.BIN initrd=INSTALL.CPI cpu=16 cache=on
+        INSTALL.CFG
+
+      into the parameter dialog and press Return: it reads INSTALL.CFG and
+      boots the installer. On a Mega STE, to install at 16 MHz, remove the
+      # before "cpu=16 cache=on" in INSTALL.CFG with a text editor first
+      (and in LINUX.CFG, for the system itself).
 
    4. The kernel boots and the installer lists the disk's partitions with
       their numbers, ids and sizes. Type the number of the LNX partition.
@@ -118,8 +121,9 @@ B. Install
    5. It counts down from 5, formats the partition as ext2, unpacks
       ROOT.TGZ from the folder LINUX.TTP is in, writes the marker
       /etc/stlx-installed last and checks the result. Do not switch off
-      until it says it is safe. Then it offers to write the boot line into
-      LINUX.CFG: answer yes, and the next start of LINUX.TTP boots Linux.
+      until it says it is safe. LINUX.CFG boots acsi0p2; if it installed
+      onto another partition, it offers to write that one into LINUX.CFG:
+      answer yes.
       On an error it says why and leaves you in a shell; nothing outside
       the chosen partition is changed at any point.
    6. Press Return to reboot into TOS.
@@ -129,7 +133,7 @@ C. Boot Linux
       appears; poweroff, reboot and shutdown [-h|-r] work from it. Alt+F2
       and Alt+F3 open two more terminals (each gets its shell when first
       shown), Alt+F1 returns. If you answered no in step 5, type the line
-      the installer printed instead:
+      the installer printed instead (or put its partition into LINUX.CFG):
 
         kernel=VMLINUX.BIN -- root=/dev/acsi0p2 rw rdinit=/none init=/init
 
@@ -143,7 +147,7 @@ C. Boot Linux
 D. SD cards (ACSI2STM, UltraSatan), with a PC at hand
    Write disk.img to the card instead (dd, or any raw image writer): it
    holds a TOS partition with these files and the installed Linux root on
-   a second partition; its LINUX.CFG already has the boot line. Boot the ST
+   a second partition; its LINUX.CFG has the boot line. Boot the ST
    from it, open LINUX.TTP and press Return.
 
 E. Floppies only
@@ -163,43 +167,54 @@ If the TOS partition does not mount, it is probably smaller than 8 MB.
 Sources, build scripts and the design record: the stlx repository.
 TXT
 
-# LINUX.CFG: what LINUX.TTP reads when started without parameters (one line
-# of options, joined; # comments). The release copy boots the installer, the
-# disk.img copy the installed root. userland/install.sh swaps the two lines
-# in place, so their shape here is what its toggle expects: initrd= on a line
-# of its own, root= on a commented line of its own.
-write_cfg() { # FILE install|boot
-  local i= r="# "
-  [ "$2" = install ] || { i="# "; r=; }
-  sed 's/$/\r/' > "$1" <<CFG
-# LINUX.CFG: LINUX.TTP reads this file when it is started without
-# parameters (press Return in the desktop's dialog). The lines are joined
-# into one command line; a # starts a comment. Loader options first, then
-# -- and the kernel command line. README.TXT has the steps.
+# LINUX.CFG and INSTALL.CFG: what LINUX.TTP reads when started without
+# parameters, and with the one parameter INSTALL.CFG (the lines joined into
+# one; # comments). userland/install.sh rewrites the root= word of
+# LINUX.CFG's one uncommented root= line when it installs onto another
+# partition, so keep that line's shape.
+write_cfg() { # FILE linux|install
+  local head="LINUX.TTP reads this file when it is started without
+# parameters (press Return in the desktop's dialog)."
+  [ "$2" = linux ] || head="LINUX.TTP reads this file when it is started with
+# the parameter INSTALL.CFG (type it into the desktop's dialog)."
+  {
+    cat <<CFG
+# $(basename "$1"): $head
+# The lines are joined into one command line; a # starts a comment. Loader
+# options first, then -- and the kernel command line. README.TXT has the
+# steps.
 kernel=VMLINUX.BIN
 # Mega STE: remove the # below to run at 16 MHz with the cache on.
 # cpu=16 cache=on
-# Install: the installer runs from INSTALL.CPI. When it is done it offers
-# to swap the # between this line and the boot line below.
-${i}initrd=INSTALL.CPI
---
-# Boot the installed system; acsi0p2 is the partition the installer wrote.
-${r}root=/dev/acsi0p2 rw rdinit=/none init=/init
 CFG
+    if [ "$2" = linux ]; then
+      cat <<CFG
+--
+# Boot the installed system; acsi0p2 is the partition the installer wrote
+# (it corrects this line when it wrote another one).
+root=/dev/acsi0p2 rw rdinit=/none init=/init
+CFG
+    else
+      cat <<CFG
+# The installer runs from INSTALL.CPI.
+initrd=INSTALL.CPI
+CFG
+    fi
+  } | sed 's/$/\r/' > "$1"
 }
-write_cfg "$out/LINUX.CFG" install
+write_cfg "$out/LINUX.CFG" linux
+write_cfg "$out/INSTALL.CFG" install
 
 # disk.img: the TOS partition holds the release files; the root partition
 # holds the installed root, with the marker a real install writes
 boot=$here/build/release-boot
 rm -rf "$boot" && mkdir -p "$boot" || exit 1
-cp "$out/LINUX.TTP" "$out/VMLINUX.BIN" "$out/INSTALL.CPI" "$out/ROOT.TGZ" "$out/README.TXT" "$boot/" || exit 1
-write_cfg "$boot/LINUX.CFG" boot
+cp "$out/LINUX.TTP" "$out/VMLINUX.BIN" "$out/INSTALL.CPI" "$out/ROOT.TGZ" "$out/README.TXT" "$out/LINUX.CFG" "$out/INSTALL.CFG" "$boot/" || exit 1
 mkdir -p "$here/build/release-root/root/etc"
 echo "stlx root written into disk.img by tools/build-all.sh" > "$here/build/release-root/root/etc/stlx-installed"
 step "disk.img" "$here/tools/mkacsi-image.sh" -b 8 -r 8 -n "$here/build/release-root/nodes" "$out/disk.img" "$boot" "$here/build/release-root/root"
 
-(cd "$out" && ls -l LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG disk.img | awk '{printf "%-12s %10d bytes\n", $NF, $5}') | tee "$out/sizes.txt"
+(cd "$out" && ls -l LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG disk.img | awk '{printf "%-12s %10d bytes\n", $NF, $5}') | tee "$out/sizes.txt"
 echo "== release in $out"
 
 step "the distribution: the zip and the floppy set" "$here/tools/dist.sh" -r "$out"

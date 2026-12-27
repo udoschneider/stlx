@@ -24,6 +24,9 @@
 #             reads LINUX.CFG from its folder (-i, -o and the command line
 #             after "--" are then not given to it; the command line is
 #             still what the kernel is expected to print, see below)
+#   -P WORD   start the loader with WORD as its whole parameter line, the
+#             name of a config file it reads instead of LINUX.CFG (as with
+#             -C, -i, -o and the command line are not given to it)
 #   -F FILE   copy FILE into the boot directory as LINUX.CFG (not with -I)
 #   -Q        the kernel's console is the screen, not NatFeats: judge the
 #             run by the loader's jump line and, with -K, the driver's exit
@@ -89,12 +92,12 @@ vbls=4000
 shot=
 log=
 driver= shotcond=
-emptyline= cfgfile= screen_only=
+emptyline= cfgfile= screen_only= paramword=
 machine=megaste clock=16 ram=4
-while getopts "k:t:i:d:AI:Re:o:x:n:s:l:m:c:r:K:S:CF:Qh" opt; do
+while getopts "k:t:i:d:AI:Re:o:x:n:s:l:m:c:r:K:S:CF:P:Qh" opt; do
   case $opt in
     k) kernel=$OPTARG ;; t) ttp=$OPTARG ;; i) initrd=$OPTARG ;; d) dir=$OPTARG ;;
-    C) emptyline=1 ;; F) cfgfile=$OPTARG ;; Q) screen_only=1 ;;
+    C) emptyline=1 ;; F) cfgfile=$OPTARG ;; Q) screen_only=1 ;; P) paramword=$OPTARG ;;
     A) acsi=1 ;; I) image=$OPTARG ;; R) require_root=1 ;; e) expect_text=$OPTARG ;;
     o) opts=$OPTARG ;; x) expect=$OPTARG ;; n) vbls=$OPTARG ;;
     s) shot=$OPTARG ;; l) log=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;;
@@ -133,6 +136,7 @@ fi
 [ -z "$opts" ] || args="$args $opts"
 args="$args -- $cmdline"
 [ -z "$emptyline" ] || args=""
+[ -z "$paramword" ] || args=$paramword
 if [ ${#args} -gt 126 ]; then
   echo "loader arguments are ${#args} characters; TOS passes at most 126: $args" >&2
   exit 2

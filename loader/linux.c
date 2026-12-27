@@ -9,8 +9,13 @@
  * from LINUX.CFG in its directory instead: the lines joined with spaces, a
  * '#' starting a comment that runs to the end of its line, CR LF or LF line
  * ends. The desktop's parameter dialog takes about 53 characters and EmuCON
- * 76, which a real command line outgrows; the file does not. A typed line
- * is used as typed and the file is not read.
+ * 76, which a real command line outgrows; the file does not. A parameter
+ * line of one word without '=' (and not "--") names another such file,
+ *
+ *   LINUX.TTP INSTALL.CFG
+ *
+ * which is how the release starts its installer while LINUX.CFG holds the
+ * boot line. Any other typed line is used as typed and no file is read.
  *
  * Files are opened through GEMDOS relative to the current directory, which
  * TOS sets to the program's directory when it starts a program from the
@@ -314,20 +319,30 @@ static u32 cookie(u32 id)
 
 static char args[ARGS_MAX];
 static char cfg[1024];
+static char cfg_name[80];	/* LINUX.CFG or the file named on the line */
 static char folder[80];		/* "stlxdir=" + a GEMDOS path (64 + 1) */
 
+/* "<the config file's name><text>" as one line on the console */
+static void say_cfg(const char *text)
+{
+	char *q = put_str(put_str(line, cfg_name), text);
+
+	*q = 0;
+	say(line);
+}
+
 /*
- * The words of LINUX.CFG into args: every line joined with one space, a
- * '#' and the rest of its line dropped, CR, LF and tabs as spaces, runs of
- * spaces collapsed. Returns the length, 0 when there is no file or it does
- * not fit (a message has been printed).
+ * The words of the file cfg_name into args: every line joined with one
+ * space, a '#' and the rest of its line dropped, CR, LF and tabs as
+ * spaces, runs of spaces collapsed. Returns the length, 0 when there is no
+ * file or it does not fit (a message has been printed for the latter).
  */
 static int read_cfg(void)
 {
 	long fd, got, i, n = 0;
 	int space = 1, comment = 0;
 
-	fd = Fopen(CFG_NAME, 0);
+	fd = Fopen(cfg_name, 0);
 	if (fd < 0)
 		return 0;
 	got = Fread(fd, sizeof(cfg), cfg);
@@ -335,7 +350,7 @@ static int read_cfg(void)
 	if (got <= 0)
 		return 0;
 	if (got == sizeof(cfg)) {
-		say(CFG_NAME " is longer than 1023 bytes");
+		say_cfg(" is longer than 1023 bytes");
 		return 0;
 	}
 	for (i = 0; i < got; i++) {
@@ -360,7 +375,7 @@ static int read_cfg(void)
 			space = 0;
 		}
 		if (n == ARGS_MAX - 1) {
-			say(CFG_NAME " holds more than 511 characters of options");
+			say_cfg(" holds more than 511 characters of options");
 			return 0;
 		}
 		args[n++] = c;
@@ -407,17 +422,46 @@ long ttp_main(struct basepage *bp)
 	args[n] = 0;
 	for (i = 0; i < n && args[i] == ' '; i++)
 		;
+	*put_str(cfg_name, CFG_NAME) = 0;
+	if (i < n) {
+		/* one word without '=', not "--": the name of a config file */
+		int j = i, eq = 0;
+
+		while (j < n && args[j] != ' ') {
+			if (args[j] == '=')
+				eq = 1;
+			j++;
+		}
+		p = args + j;
+		while (p < args + n && *p == ' ')
+			p++;
+		if (p == args + n && !eq && j - i < (int)sizeof(cfg_name) &&
+		    !(j - i == 2 && args[i] == '-' && args[i + 1] == '-')) {
+			args[j] = 0;
+			*put_str(cfg_name, args + i) = 0;
+			n = read_cfg();
+			if (!n) {
+				say_cfg(": no such file in this folder, or no options in it");
+				return 1;
+			}
+			i = -1;		/* read: say so below */
+		}
+	}
 	if (i == n) {
-		/* nothing typed: the file in this directory */
+		/* nothing typed: LINUX.CFG in this directory */
 		n = read_cfg();
 		if (!n) {
 			say("no parameters and no " CFG_NAME " in this folder");
 			say("usage: LINUX.TTP kernel=<file> [initrd=<file>] [addr=<hex>]");
 			say("       [cpu=8|16] [cache=on|off] -- <kernel command line>");
-			say("or the same words in " CFG_NAME ", one or more lines, # a comment");
+			say("   or: LINUX.TTP <config file>, the same words in a file,");
+			say("       one or more lines, # a comment; " CFG_NAME " if none typed");
 			return 1;
 		}
-		q = put_str(line, CFG_NAME ": ");
+		i = -1;
+	}
+	if (i < 0) {
+		q = put_str(put_str(line, cfg_name), ": ");
 		for (i = 0; args[i] && q < line + sizeof(line) - 4; i++)
 			*q++ = args[i];
 		if (args[i])

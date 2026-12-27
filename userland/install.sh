@@ -32,12 +32,13 @@
 #      power went out on;
 #   6. unmounts, mounts again read-only and checks /init and the marker
 #      before saying "done";
-#   7. offers to write the boot line into LINUX.CFG next to ROOT.TGZ: the
-#      line carrying initrd= gets a "# ", the commented root= line loses
-#      its "#" and names the partition just written, every other byte stays
-#      (CR LF included). This is the one write to a TOS partition, it is
-#      opt-in, and when the two lines are not found the file is left alone
-#      and the line to type is printed instead.
+#   7. checks LINUX.CFG next to ROOT.TGZ, the boot line LINUX.TTP reads when
+#      started without parameters (the installer itself was started with the
+#      parameter INSTALL.CFG): when its one uncommented root= line names
+#      another partition, it offers to put the partition just written there,
+#      every other byte staying (CR LF included). This is the one write to
+#      a TOS partition, it is opt-in, and when the line is not found the
+#      file is left alone and the line to type is printed instead.
 #
 # "install=acsiDpN" on the kernel command line (the kernel hands init
 # "key=value" words as environment) names the target without the question,
@@ -315,7 +316,7 @@ phase=done
 say "done: $target holds the stlx root (label $LABEL). It is safe to power off."
 bootline="kernel=VMLINUX.BIN -- root=/dev/$target rw rdinit=/none init=/init"
 
-# ---- LINUX.CFG: the boot line in place of the install line -------------------
+# ---- LINUX.CFG: the boot line names the partition just written -------------
 
 CR=$(printf '\r')
 set_root() { # line device -> the line with root=/dev/device
@@ -326,8 +327,19 @@ set_root() { # line device -> the line with root=/dev/device
 	done
 	printf '%s' "$new"
 }
-toggle_cfg() { # in out device -> 0 when one initrd= line was commented and one root= line uncommented
-	local l t body cr root=0 initrd=0 bad=0
+cfg_root() { # in -> the device of the one uncommented root= line, or nothing
+	local l t w dev= n=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		t=${l%"$CR"}
+		case $t in *"#"*) t=${t%%#*} ;; esac
+		for w in $t; do
+			case $w in root=/dev/*) dev=${w#root=/dev/}; n=$((n + 1)) ;; esac
+		done
+	done < "$1"
+	[ $n -eq 1 ] && printf '%s' "$dev"
+}
+set_cfg_root() { # in out device: the root= word of the uncommented line set, the rest as it was
+	local l t cr
 	: > "$2"
 	while IFS= read -r l || [ -n "$l" ]; do
 		cr=
@@ -335,43 +347,37 @@ toggle_cfg() { # in out device -> 0 when one initrd= line was commented and one 
 		t=$l
 		while :; do case $t in " "*) t=${t# } ;; "	"*) t=${t#	} ;; *) break ;; esac; done
 		case $t in
-		"#"*)
-			body=${t#"#"}
-			while :; do case $body in " "*) body=${body# } ;; *) break ;; esac; done
-			case " $body " in *" root=/dev/"*) l=$(set_root "$body" "$3"); root=$((root + 1)) ;; esac ;;
-		"") ;;
-		*)
-			case " $t " in
-			*" initrd="*|"initrd="*)
-				case " $t " in *" kernel="*) bad=1 ;; esac
-				l="# $t"; initrd=$((initrd + 1)) ;;
-			*" root=/dev/"*|"root=/dev/"*) l=$(set_root "$t" "$3"); root=$((root + 1)) ;;
-			esac ;;
+		"#"*|"") ;;
+		*) case " $t " in *" root=/dev/"*) l=$(set_root "$t" "$3") ;; esac ;;
 		esac
 		printf '%s%s\n' "$l" "$cr" >> "$2"
 	done < "$1"
-	[ $root -eq 1 ] && [ $initrd -eq 1 ] && [ $bad -eq 0 ]
 }
 cfgfile=$TOS$srcdir/LINUX.CFG
 if [ ! -f "$cfgfile" ]; then
 	say "no LINUX.CFG next to ROOT.TGZ; boot with: LINUX.TTP $bootline"
+elif ! cfgdev=$(cfg_root "$cfgfile") || [ -z "$cfgdev" ]; then
+	say "LINUX.CFG in $srcdir/ has no single root= line; left as it is."
+	say "Boot with: LINUX.TTP $bootline"
+elif [ "$cfgdev" = "$target" ]; then
+	say "LINUX.CFG in $srcdir/ boots $target: LINUX.TTP started without parameters starts it."
 else
 	if [ -n "$cfg" ]; then
-		say "Write the boot line into LINUX.CFG? (cfg: yes)"
+		say "Write $target into LINUX.CFG? (cfg: yes)"
 		ans=yes
 	elif [ -n "$force" ]; then
-		say "LINUX.CFG left as it is (force without cfg)"
+		say "LINUX.CFG left as it is (force without cfg); it boots $cfgdev"
 		ans=no
 	else
-		say "LINUX.CFG in $srcdir/ holds the install line. The boot line can replace it now:"
-		say "  initrd=INSTALL.CPI gets a #, root=/dev/$target loses its #, nothing else changes."
-		ask "Write the boot line into LINUX.CFG? Type yes:"
+		say "LINUX.CFG in $srcdir/ boots root=/dev/$cfgdev, not the partition just written."
+		say "  root=/dev/$cfgdev becomes root=/dev/$target, nothing else changes."
+		ask "Write $target into LINUX.CFG? Type yes:"
 	fi
 	if [ "$ans" != yes ]; then
 		say "LINUX.CFG unchanged; boot with: LINUX.TTP $bootline"
-	elif ! toggle_cfg "$cfgfile" /tmp/linux.cfg "$target"; then
-		say "LINUX.CFG does not have one initrd= line and one commented root= line to swap; left as it is."
-		say "Boot with: LINUX.TTP $bootline"
+	elif ! set_cfg_root "$cfgfile" /tmp/linux.cfg "$target" ||
+	     [ "$(cfg_root /tmp/linux.cfg)" != "$target" ]; then
+		say "LINUX.CFG could not be rewritten; left as it is. Boot with: LINUX.TTP $bootline"
 	elif ! mount -o remount,rw /dev/$source $TOS 2>>$LOGFILE; then
 		say "$source does not remount read-write; LINUX.CFG unchanged. Boot with: LINUX.TTP $bootline"
 	else

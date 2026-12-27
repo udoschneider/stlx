@@ -71,7 +71,11 @@ read and start the loader with, for example,
 
 in the desktop's parameter dialog. Options before `--`: `initrd=<cpio>`,
 `addr=<hex>` (kernel link address, 0x1000), `cpu=8|16` and `cache=on|off`
-(Mega STE only). The loader needs 4 MB and says so otherwise. What it hands
+(Mega STE only). Started with nothing typed, the loader reads the same
+words from `LINUX.CFG` in its folder (one or more lines, `#` comments); a
+single word without `=`, such as `INSTALL.CFG`, names another such file.
+The release ships `LINUX.CFG` with the boot line and `INSTALL.CFG` with the
+installer's. The loader needs 4 MB and says so otherwise. What it hands
 the kernel is in `docs/boot-handoff.md`. On a real machine the kernel's
 output appears on the screen once the framebuffer console is up (see
 below); in Hatari it also arrives on the host through NatFeats.

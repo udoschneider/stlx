@@ -41,14 +41,15 @@
 #               else it refuses) and lists p3 RAW and p4 LNX; the root is
 #               installed onto acsi0p4 in the chain and booted from there
 #   folder      the files in a folder STLX with LINUX.CFG (root= pointing at
-#               a wrong partition on purpose) and no ROOT.TGZ in the root
-#               directory, install=acsi0p2,force,cfg: the installer finds
-#               ROOT.TGZ through the folder the loader names, swaps the
-#               install and boot lines of LINUX.CFG with the partition it
-#               wrote and leaves every other byte of the TOS partition's
-#               files alone (checked with mtools on the host); then the
-#               image boots with an empty parameter line, through the file,
-#               to the prompt
+#               a wrong partition on purpose), INSTALL.CFG and no ROOT.TGZ
+#               in the root directory: the loader is started with the one
+#               parameter INSTALL.CFG, whose kernel line carries
+#               install=acsi0p2,force,cfg; the installer finds ROOT.TGZ
+#               through the folder the loader names, puts the partition it
+#               wrote into LINUX.CFG's root= line and leaves every other
+#               byte of the TOS partition's files alone (checked with mtools
+#               on the host); then the image boots with an empty parameter
+#               line, through LINUX.CFG, to the prompt
 #
 # Exit status: 0 all passed; 1 setup (a missing build, an image that could
 # not be made); 2 the unattended install did not finish; 3 the installed root
@@ -355,17 +356,21 @@ if want xgm && [ $code -eq 0 ]; then
   fi
 fi
 
-# ---- folder: everything in \STLX, found through stlxdir=, LINUX.CFG swapped, booted by it ----
-write_cfg_fixture() { # FILE: the shipped shape, root= on a wrong partition so the swap must fix it
+# ---- folder: everything in \STLX, installed through INSTALL.CFG, LINUX.CFG corrected, booted by it ----
+write_cfg_fixture() { # FILE: the shipped shape, root= on a wrong partition so the installer must fix it
   sed 's/$/\r/' > "$1" <<'CFG'
 # LINUX.CFG test fixture: the shape tools/build-all.sh ships
 kernel=VMLINUX.BIN
 # cpu=16 cache=on
-# the installer swaps the # between the next line and the boot line
-initrd=INSTALL.CPI
 --
-# root=/dev/acsi0p9 rw rdinit=/none init=/init
+# the installer corrects the partition on the next line (not on this one: root=/dev/acsi0p7)
+root=/dev/acsi0p9 rw rdinit=/none init=/init
 CFG
+}
+folder_install_line="$console install=acsi0p2,force,cfg"
+write_install_cfg() { # FILE
+  { printf 'kernel=VMLINUX.BIN %s\n# the installer\ninitrd=INSTALL.CPI\n--\n%s\n' "$opts" "$folder_install_line"; } |
+    sed 's/$/\r/' > "$1"
 }
 scenario_folder_boot() {
   cat <<'EOF'
@@ -377,22 +382,26 @@ type poweroff
 EOF
 }
 if want folder && [ $code -eq 0 ]; then
-  echo "== folder: files in \STLX, install=acsi0p2,force,cfg, LINUX.CFG swapped, booted through it"
+  echo "== folder: files in \STLX, started with INSTALL.CFG, LINUX.CFG corrected, booted through it"
   fimg=$dir/folder.img
   rm -rf "$dir/fboot" && mkdir -p "$dir/fboot/STLX" || exit 1
   cp "$dir/boot/LINUX.TTP" "$dir/boot/VMLINUX.BIN" "$dir/boot/INSTALL.CPI" "$dir/boot/ROOT.TGZ" "$dir/fboot/STLX/" || exit 1
   write_cfg_fixture "$dir/fboot/STLX/LINUX.CFG"
-  sed -e 's/^initrd=/# initrd=/' -e 's|^# root=/dev/acsi0p9|root=/dev/acsi0p2|' "$dir/fboot/STLX/LINUX.CFG" > "$dir/folder-cfg.want"
+  write_install_cfg "$dir/fboot/STLX/INSTALL.CFG"
+  sed -e 's|^root=/dev/acsi0p9|root=/dev/acsi0p2|' "$dir/fboot/STLX/LINUX.CFG" > "$dir/folder-cfg.want"
   printf '#Z 01 C:\\STLX\\LINUX.TTP@\r\n' > "$dir/fboot/EMUDESK.INF"
   blank_image "$fimg" "$dir/fboot" || exit 1
   ok=
-  if install_run "$fimg" folder "install=acsi0p2,force,cfg" &&
+  if "$boot" -I "$fimg" -P INSTALL.CFG -e "stlx install: done" -n 60000 \
+       -l "$dir/folder.log" -- $folder_install_line > "$dir/folder.out" 2>&1 &&
+     grep -q "^LINUX.TTP: INSTALL.CFG: kernel=VMLINUX.BIN" "$dir/folder.log" &&
      grep -q "stlx install: LINUX.TTP was started from /STLX" "$dir/folder.log" &&
      grep -q "stlx install: source: acsi0p1 /STLX/ROOT.TGZ" "$dir/folder.log" &&
      grep -q "stlx install: LINUX.CFG written" "$dir/folder.log"; then
     # the TOS partition starts at sector 1; its files as the host reads them
     MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" ::/STLX/LINUX.CFG > "$dir/folder-cfg.got" 2>/dev/null
     same=1
+    MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" ::/STLX/INSTALL.CFG 2>/dev/null | cmp -s - "$dir/fboot/STLX/INSTALL.CFG" || same=
     for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ; do
       MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" "::/STLX/$f" 2>/dev/null | cmp -s - "$dir/boot/$f" || same=
     done
@@ -409,7 +418,7 @@ if want folder && [ $code -eq 0 ]; then
     fi
   fi
   if [ -n "$ok" ]; then
-    verdict folder "passed (ROOT.TGZ found in \\STLX via stlxdir, LINUX.CFG swapped byte-exact, booted through it)"
+    verdict folder "passed (installed via INSTALL.CFG, ROOT.TGZ found in \\STLX via stlxdir, LINUX.CFG corrected byte-exact, booted through it)"
   else
     verdict folder "FAILED (see $dir/folder.log, $dir/folder-boot.log)"; code=11
   fi

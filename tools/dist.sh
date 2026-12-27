@@ -9,7 +9,7 @@
 #
 # With <version> = git describe --always --dirty --tags, writes
 #   DIR/stlx-<version>.zip       LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ
-#                                README.TXT LINUX.CFG VERSION.TXT, flat, 8.3 names: unzip
+#                                README.TXT LINUX.CFG INSTALL.CFG VERSION.TXT, flat, 8.3 names: unzip
 #                                it into a folder of the TOS partition (STZip
 #                                2.6 on the ST, anything on a PC); VERSION.TXT
 #                                holds <version>
@@ -49,7 +49,7 @@ while getopts "r:o:h" opt; do
     *) exit 2 ;;
   esac
 done
-files="LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG"
+files="LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG"
 for f in $files; do
   [ -f "$rel/$f" ] || { echo "dist: no $rel/$f (tools/build-all.sh makes the release)" >&2; exit 1; }
 done
