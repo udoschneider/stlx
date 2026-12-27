@@ -59,6 +59,8 @@ tools/slip-test.sh         # networking: sl0 over CSLIP with tools/slip-host.py 
 tools/install-test.sh      # the installer: install onto a blank LNX partition,
                            # boot the result twice, the interactive path, every
                            # refusal, an XGM chain; one exit code per case
+tools/mac-package.sh       # the release's disk image, EmuTOS, the networking
+                           # bridge and the docs as one archive for a Mac
 ```
 
 Both boot scripts take `-s shot.png` for a screenshot of the ST screen;
@@ -67,6 +69,10 @@ drive, `-I disk.img` from a prepared image (`-R` requires the root filesystem
 to mount), `-i cpio` hands over an initramfs, `-m st -c 8` is the stock ST.
 The kernel, the loader and user space are compiled with the crosstool-ng
 uClinux toolchain, built once as described in `docker/README.md`.
+
+How to change the kernel, which tests to run when, and how to make a release:
+`project/reference/build-and-test.md`. What fits into 4 MB and how to measure
+it: `project/reference/memory-on-4mb.md`.
 
 ## Booting on a machine
 
@@ -118,8 +124,8 @@ NatFeats log.
 ## The shell
 
 BusyBox 1.36.1 with hush (the only shell BusyBox offers without an MMU) and
-26 applets (`userland/busybox.frag`: ls, cat, mount, free, dmesg, ps, grep,
-vi and the rest) is one 260 KB bFLT. On this kernel a flat binary's text is
+42 applets (`userland/busybox.frag`: ls, cat, mount, free, dmesg, ps, grep,
+vi, ping, nc, telnet and the rest) is one 280 KB bFLT. On this kernel a flat binary's text is
 copied into RAM for every running process when the file is on ext2, and
 mapped in place and shared when it comes from the initramfs, so
 `tools/mkroot.sh` stages the root in two shapes:
@@ -135,8 +141,9 @@ mapped in place and shared when it comes from the initramfs, so
   rdinit=/none init=/init`. **This is the root the installer writes** (the
   installer item's decision: 5 s faster to boot at 16 MHz, 10 s at 8 MHz,
   than reading the initrd through TOS, and the root is the partition); `-t`
-  stages it and packs it as `ROOT.TGZ`. The initramfs shape stays buildable
-  as the measured alternative, no longer tested.
+  stages it and packs it as `ROOT.TGZ`. The initramfs shape stays as the
+  measured alternative; it isn't installed, but `tools/shell-test.sh` tests
+  both.
 
 Both inits set the console log level to 4 (`dmesg -n 4`): a kernel message
 drawn on the screen while a key arrives loses the key's byte, and the first
@@ -151,7 +158,8 @@ With `getty=ttyS0` on the kernel command line (in `LINUX.CFG`) init runs a
 getty on it at 19200 8N1, and `root` logs in without a password. Without
 the word the port is free for other programs. `sertest` on the root and
 `tools/serial-xfer.py` on a PC measure a transfer over a null-modem cable;
-the commands are in `project/workflow/`, the MFP serial tty item.
+the commands, the cable and the error counts are in
+`project/reference/serial-line.md`.
 
 In Hatari, `tools/serial-term.py [LINK]` is the terminal: it makes a pty,
 links its slave at LINK (default `/tmp/stlx-serial`) and connects your
@@ -173,6 +181,10 @@ Hatari with `--rs232-in` and `--rs232-out`); for a real port, `--device
 /dev/ttyUSB0 --rtscts`. The ST is 10.0.2.15. The gateway 10.0.2.2 answers
 ping, and a connection to it reaches the PC's own 127.0.0.1. 10.0.2.3 is the
 name server, already in the root's `/etc/resolv.conf`.
+
+Step by step for Hatari, a Mac and a real machine, with troubleshooting:
+`project/reference/networking.md`. In `ifconfig sl0`, `overruns` counts
+compressed packets, not errors.
 
 The network stack costs every boot about 0.75 MB of the 4 MB, whether it is
 used or not; `MemAvailable` with `sl0` up is about 790 KB.
@@ -234,10 +246,11 @@ thing twice and checks the file it writes is still there.
 | `BASE` | the kernel commit we build on |
 | `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/fbdev/atarist_fb.c`, `drivers/input/keyboard/atarist_kbd.c`, `drivers/tty/serial/atarist_mfp.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
-| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
+| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`, `sertest.c`, `slipup.c`, `sliphold.c`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
 | `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |
 | `docs/` | `boot-handoff.md`: what the loader hands the kernel |
 | `tools/` | fetch, build and boot scripts |
 | `docker/` | the build container and toolchain recipe |
 | `build/` | everything fetched or built; not in git |
+| `project/reference/` | how-to and background: networking, the serial line, memory, building and testing |
 | `project/workflow/` | the idea pipeline: thoughts, backlog, active, completed |

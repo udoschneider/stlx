@@ -19,7 +19,10 @@ The image holds two compilers:
   separate data). `tools/kbuild.sh` compiles the kernel with it,
   `tools/userbuild.sh` the programs in `userland/` (static uClibc-ng, bFLT;
   see that script for the link flags libgcc needs on a 68000) and
-  `tools/busybox-build.sh` BusyBox. Build it once:
+  `tools/busybox-build.sh` BusyBox. Both link against a second uClibc-ng
+  without threads, which `tools/uclibc-build.sh` builds with this toolchain
+  into `build/uclibc/sysroot`; the toolchain's own, with threads, takes too
+  much memory in every process. Build the toolchain once:
 
 ```sh
 podman volume create stlx-xtools; podman volume create stlx-src

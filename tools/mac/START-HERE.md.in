@@ -1,0 +1,62 @@
+# stlx networking on a Mac (build @VERSION@)
+
+Linux on an emulated 4 MB Mega STE, on the internet through its serial port.
+
+You need Hatari, Python 3 and libslirp:
+
+    brew install libslirp
+
+On Apple silicon, Python and libslirp must both be arm64; Homebrew's and Apple's `python3` are.
+
+## Steps
+
+1. If macOS refuses to run the files: `xattr -dr com.apple.quarantine .` in this folder.
+2. Terminal window 1, and leave it running:
+
+       python3 tools/slip-host.py -v
+
+   It prints the libslirp version and the link /tmp/stlx-serial. If it finds no library:
+
+       python3 tools/slip-host.py -v --lib "$(brew --prefix libslirp)/lib/libslirp.dylib"
+
+3. Terminal window 2:
+
+       ./start-hatari.sh
+
+4. On the EmuTOS desktop open drive C, double-click LINUX.TTP and press Return in the parameter
+   dialog. The shell prompt takes a while (the ST runs at 8 MHz); Hatari's fast-forward helps.
+5. At the prompt. The keyboard has the US layout, so `-` and `/` may sit elsewhere:
+
+       slipup
+       ping -c 5 10.0.2.2
+       nc example.com 80
+
+   then type `HEAD / HTTP/1.0` and press Return twice.
+   **Pass: a line starting with `HTTP/`.**
+6. The demo, if the server is up: `telnet towel.blinkenlights.nl`
+7. `poweroff` on the ST, then Ctrl-C in window 1.
+
+Don't run `tools/serial-term.py` at the same time: both use the same link.
+
+## If it doesn't work
+
+- `python3 tools/slip-vj-test.py` checks the bridge's header compression without Hatari.
+- With `-v`, window 1 shows a line per packet. None after `slipup` and `ping`: Hatari isn't on the
+  link, so check that slip-host.py was started first.
+- `ping` works, names don't: the Mac's name server is the suspect. Try `nc` with an IP address.
+- `ping` beyond 10.0.2.2 may not work; that is expected.
+- `overruns` in `ifconfig sl0` counts compressed packets, not errors.
+- More in docs/reference/networking.md, "Troubleshooting".
+
+## In here
+
+| File | What |
+| --- | --- |
+| disk.img | the disk: a TOS partition with the loader and kernel, and the installed Linux root |
+| etos256uk.img | EmuTOS, the ROM (GPL; docs/EMUTOS-README.txt) |
+| docs/README.md | the project's README |
+| docs/README-ST.TXT | the notes that ship to the ST |
+| docs/reference/ | networking, the serial line, memory on 4 MB, building and testing |
+| BUILD.txt | the version and the checksums |
+
+Hatari writes to disk.img. For a fresh start, unpack the archive again.

@@ -1,0 +1,170 @@
+# Building, testing and releasing
+
+From a fresh clone to a tested release, the way to change the kernel, and which test proves what. The
+README has the short list of scripts; every script prints its options with `-h` or in its header.
+
+## What the host needs
+
+- Podman, and an internet connection for the first build. Everything compiles in the container.
+- For the tests: Hatari and Python 3.
+- For disk images and the distribution: `mtools`, `mkdosfs`, `e2fsprogs`, `zip`, `unzip`, `curl`, and
+  Hatari's `atari-hd-image` and `hmsa`.
+- For networking tests: `libslirp0`.
+
+## Building
+
+**Once per machine:** the container image and the toolchain, as in `docker/README.md`. The toolchain
+lives in the podman volume `stlx-xtools`.
+
+**Then:**
+
+```sh
+tools/build-all.sh          # everything, into build/release/ and build/dist/
+tools/fetch-emutos.sh       # the ROM for Hatari, once
+```
+
+`build-all.sh` stops at the first failure and names the step; its log is `build/release/build.log`.
+
+| Step | Script | Result |
+| --- | --- | --- |
+| kernel source | `tools/fetch-kernel.sh` | `build/linux`, branch `atarist` |
+| kernel | `tools/kbuild.sh` | `build/kbuild-st/vmlinux.bin` |
+| loader | `tools/ttpbuild.sh` | `build/loader/LINUX.TTP` |
+| C library without threads | `tools/uclibc-build.sh` | `build/uclibc/sysroot` |
+| programs | `tools/userbuild.sh` | `build/userland/` |
+| BusyBox, shell and installer | `tools/busybox-build.sh`, twice | `build/busybox`, `build/busybox-install` |
+| root and installer images | `tools/mkroot.sh` | `ROOT.TGZ`, `INSTALL.CPI` |
+| disk image | `tools/mkacsi-image.sh` | `disk.img` |
+| zip and floppies | `tools/dist.sh` | `build/dist/` |
+
+`tools/userbuild.sh` and `tools/busybox-build.sh` build the C library themselves if it is missing.
+
+### The C library
+
+The toolchain comes with a uClibc-ng that has threads. Programs don't link against that one:
+`tools/uclibc-build.sh` builds the same version, 1.0.54, without threads into its own sysroot, from a
+tarball with a pinned checksum. `-f` rebuilds it. Why:
+`project/reference/memory-on-4mb.md` § "The levers".
+
+A program in `userland/` with the line `stlx-build: nostdlib` in its comment is linked without any C
+library (`sliphold.c`). Such a program must not touch data.
+
+## Changing the kernel
+
+The kernel is the commit in `BASE` plus the patches in `kernel/patches/`. The patches are generated:
+never edit them by hand.
+
+1. Edit in `build/linux`, on the branch `atarist`.
+2. Build with `tools/kbuild.sh`. `KBUILD_OUT`, if set, must be an **absolute** path.
+3. Test.
+4. Commit in `build/linux`, one topic per commit. The commit message becomes the patch's description.
+5. Run `tools/export-patches.sh`, then commit `kernel/patches/` in this repository.
+
+- **`build/linux` is not in git here.** Work that isn't exported exists only on this machine.
+- **`fetch-kernel.sh` leaves an existing `build/linux` alone** once it has patches applied. After
+  pulling new patches, move your own unexported commits to safety, delete `build/linux` and run
+  it again.
+- Default options go into `arch/m68k/configs/atarist_defconfig`. `kbuild.sh` reads it again when it is
+  newer than the build's `.config`.
+
+| Patch | What |
+| --- | --- |
+| 0010 | smaller reserves and tables |
+| 0011 | IPv4, SLIP and CSLIP |
+| 0012 | a program that doesn't fit gets ENOMEM instead of hanging the machine |
+| 0013 | `slhc.c`: no odd-address access on a 68000 |
+| 0014 | timers for `ping`, smaller IPv4 tables |
+
+## Changing the userland
+
+- **An applet:** a line in `userland/busybox.frag`. The installer's BusyBox starts from the same file, so
+  switch the applet off in `userland/busybox-install.frag` unless an install needs it.
+- **A program:** `userland/<name>.c` is built by itself. To get it onto the disk, add it to
+  `tools/mkroot.sh`.
+- Afterwards read `build/busybox/report.txt`; see
+  `project/reference/memory-on-4mb.md` § "The rule that matters most".
+
+## Tests
+
+All run headless in Hatari and exit with 0 when they pass. Times are from a 6-core PC with several
+running at once.
+
+| Test | Proves | Time |
+| --- | --- | --- |
+| `tools/hatari-boot.sh` | the kernel boots, without the loader | 1 s |
+| `tools/slip-vj-test.py` | the bridge's header compression, without an ST | 1 s |
+| `tools/floppy-test.sh` | the floppy set unpacks byte for byte | 20 s |
+| `tools/serial-test.sh -L` | login over the serial port | 25 s |
+| `tools/serial-test.sh` | 64 KB each way over the serial port | 45 s |
+| `tools/slip-test.sh` | networking, and the memory floor | 60 s |
+| `tools/install-test.sh` | the installer: ten runs, every refusal | 75 s in four parts |
+| `tools/shell-test.sh` | the shell on both roots, at 16 and 8 MHz | 4 min |
+| `tools/acsi-root-test.sh` | the root on an ACSI disk survives a reboot | |
+| `tools/fbcon-test.sh` | the screen and the keyboard | |
+
+### Running them side by side
+
+Each test needs its **own work directory** (`-d`), or they overwrite each other's images. Five at a time
+is fine on six cores:
+
+```sh
+tools/serial-test.sh      -d build/t-serial &
+tools/serial-test.sh -L   -d build/t-login &
+tools/slip-test.sh        -d build/t-slip &
+tools/install-test.sh     -d build/t-inst-a -r "install boot2 boot3" &
+tools/install-test.sh     -d build/t-inst-b -r "interactive marker" &
+wait
+tools/install-test.sh     -d build/t-inst-c -r "id extent redo" &
+tools/install-test.sh     -d build/t-inst-d -r "xgm folder" &
+tools/shell-test.sh -v ext2 -d build/t-ext2 &
+tools/shell-test.sh -v xip  -d build/t-xip &
+wait
+```
+
+With a bare `wait` the shell doesn't report failures: read each test's last line, or collect the exit
+statuses.
+
+**After a pass, search the logs anyway.** A test can pass although a program inside failed for memory:
+
+```sh
+grep -aH 'nommu: Alloc\|Out of memory\|panic\|allocation failure' build/t-*/*.log build/t-*/*/*.log
+```
+
+### Which tests after which change
+
+| Changed | Run |
+| --- | --- |
+| kernel configuration or memory | all of them |
+| `userland/busybox*.frag`, the C library | shell, install, slip, serial `-L` |
+| `userland/install.sh`, `acsipart.c` | install |
+| `slipup.c`, `sliphold.c`, `tools/slip-host.py` | slip (with `-N example.com` if online) |
+| the serial driver | serial, serial `-L`, slip |
+| the loader | hatari-boot, install, floppy |
+| `tools/dist.sh` | floppy |
+
+### Known traps
+
+- `floppy-test.sh` stops with exit 1 when `build/dist/` holds more than one floppy set. Name one:
+  `-f build/dist/stlx-<version>-floppy`. With three disks, also give it `-n 45000`.
+- Hatari writes to disk images. Test on a copy of `build/release/disk.img`.
+- Hatari can't show serial errors or real timing:
+  `project/reference/serial-line.md` § "What Hatari can and can't show".
+
+## Releasing
+
+1. Commit first. The version is `git describe`, and uncommitted changes add `-dirty` to every file name.
+2. `tools/build-all.sh`.
+3. All tests, as above, and the log search.
+4. Take what you need:
+
+| For | File |
+| --- | --- |
+| an ST with a hard disk | `build/dist/stlx-<version>.zip` |
+| an ST with only a floppy drive | `build/dist/stlx-<version>-floppy/`, `.st` and `.msa` images |
+| an SD card (ACSI2STM, UltraSatan) | `build/release/disk.img` |
+| Hatari on a Mac, with networking | `tools/mac-package.sh` → `build/dist/stlx-mac-<version>.tar.gz` |
+
+`mac-package.sh` packs the release that is already in `build/release/`, and doesn't rebuild it. The
+archive's `BUILD.txt` has the checksums of the kernel and the disk image inside.
+
+`build/` is not in git. A release exists only where you copied it.
