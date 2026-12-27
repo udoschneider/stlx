@@ -6,8 +6,8 @@
 #   -s KB     bFLT stack size in KB (default 16: hush, vi and the whole
 #             tools/shell-test.sh sequence ran on 8 KB, nugget-linux ships
 #             10 KB, and a no-MMU stack overflow is silent corruption, so
-#             twice the bracket; 16 KB also keeps data + bss + stack under
-#             64 KB, one power-of-two block per process instead of two)
+#             twice the bracket; with the C library without threads data +
+#             bss + stack still fits one 32 KB block per process)
 #   -c        also build a second copy without vi into build/busybox-novi and
 #             print the text size of both (the cost of the editor)
 #   -o DIR    output directory (default build/busybox)
@@ -73,6 +73,8 @@ if ! podman image exists "$image"; then
   podman build -t "$image" "$here/docker"
 fi
 
+"$here/tools/uclibc-build.sh"   # the C library without threads, build/uclibc/sysroot
+
 build() { # output dir, extra fragment lines, "check" to verify every fragment line survived
   local o=$1 extra=$2 check=${3:-}
   mkdir -p "$o"
@@ -80,7 +82,7 @@ build() { # output dir, extra fragment lines, "check" to verify every fragment l
   podman run --rm --userns=keep-id \
     -v "$srcdir/busybox-$ver:/src/busybox:ro" -v "$o:/out" \
     -v stlx-xtools:/home/build/x-tools:ro -v "$here/userland:/userland:ro" \
-    -v "$here/tools:/tools:ro" -e CROSS="$cross" -e STACK=$((stack_kb * 1024)) -e JOBS="$jobs" \
+    -v "$here/tools:/tools:ro" -v "$here/build/uclibc/sysroot:/sysroot:ro" -e CROSS="$cross" -e STACK=$((stack_kb * 1024)) -e JOBS="$jobs" \
     "$image" bash -ec '
       command -v ${CROSS}gcc >/dev/null || { echo "${CROSS}gcc not found: build the toolchain first (docker/README.md)" >&2; exit 2; }
       cd /src/busybox

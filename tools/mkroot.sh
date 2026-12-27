@@ -108,6 +108,14 @@ stage_ext2() { # DIR/root and DIR/nodes
   if [ -f "$here/build/userland/sertest" ]; then
     cp "$here/build/userland/sertest" "$r/bin/sertest" && chmod 755 "$r/bin/sertest"
   fi
+  # sl0 on the modem port in one command (userland/slipup.c), and the name
+  # server slirp answers as on the other end (tools/slip-host.py)
+  for p in slipup sliphold; do
+    if [ -f "$here/build/userland/$p" ]; then
+      cp "$here/build/userland/$p" "$r/bin/$p" && chmod 755 "$r/bin/$p"
+    fi
+  done
+  echo 'nameserver 10.0.2.3' > "$r/etc/resolv.conf"
   # /sbin/init is the kernel's first choice when the command line names no
   # init=: point it at stlxinit, not at BusyBox, whose init without an
   # inittab respawns shells on tty2-4 that this root has no nodes for, a

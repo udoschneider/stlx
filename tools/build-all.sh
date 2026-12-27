@@ -7,7 +7,7 @@
 # Runs, in order, and stops at the first failure (exit status 1, the failing
 # step named): tools/fetch-kernel.sh (the base at BASE plus kernel/patches),
 # tools/kbuild.sh (the kernel), tools/ttpbuild.sh (LINUX.TTP),
-# tools/userbuild.sh (stlxinit, acsipart and the rest), tools/busybox-build.sh
+# tools/uclibc-build.sh (the C library), tools/userbuild.sh (stlxinit, acsipart and the rest), tools/busybox-build.sh
 # twice (the shell's BusyBox and the installer's, userland/busybox-install.frag),
 # tools/mkroot.sh -t (the ext2 root and ROOT.TGZ), tools/mkroot.sh -i
 # (INSTALL.CPI), README.TXT, and tools/mkacsi-image.sh for disk.img. Nothing
@@ -65,6 +65,7 @@ step() { # name, command...
 step "fetch the kernel base and apply the patches" "$here/tools/fetch-kernel.sh"
 step "kernel" "$here/tools/kbuild.sh"
 step "loader" "$here/tools/ttpbuild.sh"
+step "the C library without threads" "$here/tools/uclibc-build.sh"
 step "user space" "$here/tools/userbuild.sh"
 step "BusyBox for the shell" "$here/tools/busybox-build.sh"
 step "BusyBox for the installer" "$here/tools/busybox-build.sh" -f "$here/userland/busybox-install.frag" -o "$here/build/busybox-install"
@@ -168,6 +169,17 @@ F. Logging in over the modem port
    offers a login on the serial port at 19200 baud, 8N1: connect a
    terminal (or a PC with a null-modem cable) and log in as root, no
    password. Without the word the port stays free.
+
+G. Networking over the modem port
+   With a PC on the other end of a null-modem cable running
+   tools/slip-host.py from the stlx repository, type
+
+        slipup
+
+   It brings up sl0 (CSLIP, 19200 baud; "slipup -n" for a cable without
+   RTS/CTS). Then ping 10.0.2.2 reaches the PC, and nc and telnet reach
+   the internet by name through it. Not together with getty=ttyS0: the
+   two need the same port.
 
 If the TOS partition does not mount, it is probably smaller than 8 MB.
 Sources, build scripts and the design record: the stlx repository.

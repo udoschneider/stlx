@@ -15,6 +15,9 @@ CONFIG_STATIC=y
 CONFIG_NOMMU=y
 CONFIG_LFS=y
 CONFIG_NO_DEBUG_LIB=y
+# uClibc-ng without threads (tools/uclibc-build.sh): their tables would be
+# in every process's one contiguous data block
+CONFIG_SYSROOT="/sysroot"
 CONFIG_EXTRA_CFLAGS="-m68000 -msep-data -fno-common"
 # elf2flt for a bFLT; -move-rodata keeps the text relocation-free so the kernel
 # may map it in place (no Load-to-Ram); the -u list is the libgcc division
@@ -140,3 +143,14 @@ CONFIG_GETTY=y
 CONFIG_LOGIN=y
 CONFIG_STTY=y
 CONFIG_USE_BB_CRYPT=y
+
+# Networking over SLIP (the slip_networking item): clients only, nothing
+# listens. userland/slipup.c brings sl0 up and holds the line, instead of
+# slattach, ifconfig and route: a resident slattach would be another copy of
+# BusyBox's text. ifconfig is here to look at the interface.
+CONFIG_PING=y
+CONFIG_FEATURE_FANCY_PING=y
+CONFIG_NC=y
+CONFIG_TELNET=y
+CONFIG_IFCONFIG=y
+CONFIG_FEATURE_IFCONFIG_STATUS=y

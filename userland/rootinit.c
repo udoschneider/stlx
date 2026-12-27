@@ -11,6 +11,9 @@
  * NatFeats. Every line starts with "stlx rootinit:" so the
  * boot script can grep for it.
  *
+ * With "slipup=1" on the kernel command line it runs /bin/slipup before the
+ * memory report, so that the numbers include sl0 (tools/slip-test.sh).
+ *
  * Built with the uClinux toolchain and uClibc-ng as a bFLT binary
  * (tools/userbuild.sh). No libc stdio beyond snprintf: the output goes
  * through write(1), which the kernel pointed at /dev/console.
@@ -26,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -115,6 +119,21 @@ static void report_memory(void)
 				*nl = '\n';
 		}
 	}
+}
+
+static void bring_up_slip(void)
+{
+	static char *const argv[] = { (char *)"slipup", NULL };
+	int status = -1;
+	pid_t pid = vfork();
+
+	if (pid == 0) {
+		execv("/bin/slipup", argv);
+		_exit(127);
+	}
+	if (pid > 0)
+		waitpid(pid, &status, 0);
+	say("slipup exit status %d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 }
 
 static void check_marker(void)
@@ -213,6 +232,8 @@ int main(void)
 	say("hello from the ACSI root partition");
 	if (mount("proc", "/proc", "proc", 0, NULL) < 0 && errno != EBUSY)
 		say("mount /proc: %s", strerror(errno));
+	if (getenv("slipup"))
+		bring_up_slip();
 	report_memory();
 	check_marker();
 	sequential_read();

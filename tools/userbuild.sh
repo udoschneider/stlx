@@ -26,15 +26,20 @@ if ! podman image exists "$image"; then
   podman build -t "$image" "$here/docker"
 fi
 
+"$here/tools/uclibc-build.sh"   # the C library without threads, build/uclibc/sysroot
+
 podman run --rm --userns=keep-id \
   -v "$out:/out" -v stlx-xtools:/home/build/x-tools:ro -e CROSS="$cross" \
-  -v "$here/userland:/userland:ro" \
+  -v "$here/userland:/userland:ro" -v "$here/build/uclibc/sysroot:/sysroot:ro" \
   "$image" bash -ec '
     cd /out
     command -v ${CROSS}gcc >/dev/null || { echo "${CROSS}gcc not found: build the toolchain first (docker/README.md)" >&2; exit 2; }
     for src in /userland/*.c; do
       name=$(basename "$src" .c)
-      ${CROSS}gcc -m68000 -msep-data -fno-common -Os -static -Wall -Wextra \
+      # a program without the C library says so ("stlx-build: nostdlib")
+      bare=
+      if grep -q "stlx-build: nostdlib" "$src"; then bare="-nostdlib -ffreestanding"; fi
+      ${CROSS}gcc --sysroot=/sysroot $bare -m68000 -msep-data -fno-common -Os -static -Wall -Wextra \
         -Wl,-elf2flt -Wl,-move-rodata \
         -Wl,-u,__mulsi3,-u,__divsi3,-u,__udivsi3,-u,__modsi3,-u,__umodsi3 \
         -o "$name" "$src"

@@ -31,6 +31,7 @@ tools/fetch-kernel.sh      # clone the base at BASE, apply kernel/patches
 tools/kbuild.sh            # kernel + first initramfs -> build/kbuild-st/vmlinux.bin
 tools/ttpbuild.sh          # the TOS-side loader -> build/loader/LINUX.TTP
 tools/fetch-emutos.sh      # EmuTOS 1.4 ROM for Hatari -> build/emutos/
+tools/uclibc-build.sh      # uClibc-ng without threads -> build/uclibc/sysroot
 tools/userbuild.sh         # user space (userland/) -> build/userland/<name>, bFLT
 tools/hatari-ttp-boot.sh   # boot through LINUX.TTP in headless Hatari; exit 0
                            # when the banner and the given command line show
@@ -53,6 +54,8 @@ tools/shell-test.sh        # the shell: boot from an ACSI image, type commands,
 tools/serial-test.sh       # the modem port (ttyS0): 64 KB each way between a
                            # pty on the host and userland/sertest.c in Hatari,
                            # CRC-32 compared on both ends; -L logs in over it
+tools/slip-test.sh         # networking: sl0 over CSLIP with tools/slip-host.py on
+                           # a pty; ping, nc both ways, MemAvailable
 tools/install-test.sh      # the installer: install onto a blank LNX partition,
                            # boot the result twice, the interactive path, every
                            # refusal, an XGM chain; one exit code per case
@@ -154,6 +157,25 @@ In Hatari, `tools/serial-term.py [LINK]` is the terminal: it makes a pty,
 links its slave at LINK (default `/tmp/stlx-serial`) and connects your
 terminal to it; start Hatari afterwards with `--rs232-in LINK --rs232-out
 LINK`. Ctrl-] quits.
+
+## Networking
+
+IPv4 over CSLIP on the modem port, as a client: `ping`, `nc` and `telnet`.
+On the ST, `slipup` brings up `sl0` (19200 baud, RTS/CTS; `-n` without, `-p`
+plain SLIP), sets the default route and leaves the small `sliphold` behind to
+keep the port open. It can't share the port with `getty=ttyS0`.
+
+On the other end runs `tools/slip-host.py`, user-mode NAT with libslirp
+(`apt install libslirp0`, on a Mac `brew install libslirp`): no root and no
+kernel SLIP, on Linux and macOS. For Hatari it makes a pty as
+`serial-term.py` does (default `/tmp/stlx-serial`; start it first, then
+Hatari with `--rs232-in` and `--rs232-out`); for a real port, `--device
+/dev/ttyUSB0 --rtscts`. The ST is 10.0.2.15. The gateway 10.0.2.2 answers
+ping, and a connection to it reaches the PC's own 127.0.0.1. 10.0.2.3 is the
+name server, already in the root's `/etc/resolv.conf`.
+
+The network stack costs every boot about 0.75 MB of the 4 MB, whether it is
+used or not; `MemAvailable` with `sl0` up is about 790 KB.
 
 ## Installing on a machine
 

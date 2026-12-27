@@ -28,3 +28,21 @@ CONFIG_HUSH_READ=y
 CONFIG_HUSH_TRAP=y
 CONFIG_HUSH_FUNCTIONS=y
 CONFIG_HUSH_LOCAL=y
+# Not in the installer: the kernel holds INSTALL.CPI and its unpacked files in
+# RAM at the same time, and with the network stack in the kernel the full set
+# ran out of memory there (the slip_networking item). An install needs neither
+# the network nor a login.
+# CONFIG_PING is not set
+# CONFIG_FEATURE_FANCY_PING is not set
+# CONFIG_NC is not set
+# CONFIG_TELNET is not set
+# CONFIG_IFCONFIG is not set
+# CONFIG_FEATURE_IFCONFIG_STATUS is not set
+# CONFIG_GETTY is not set
+# CONFIG_LOGIN is not set
+# CONFIG_STTY is not set
+# CONFIG_USE_BB_CRYPT is not set
+# CONFIG_TOP is not set
+# CONFIG_FEATURE_TOP_INTERACTIVE is not set
+# CONFIG_FEATURE_TOP_CPU_USAGE_PERCENTAGE is not set
+# CONFIG_FEATURE_TOPMEM is not set
