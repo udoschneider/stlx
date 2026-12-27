@@ -10,7 +10,7 @@
 #             set per run
 #   -o OPTS   loader options for the Mega STE runs (default "cpu=16 cache=on")
 #   -r RUNS   only these runs, space separated (default all, in order):
-#             install boot2 boot3 interactive id extent marker redo xgm
+#             install boot2 boot3 interactive id extent marker redo xgm folder
 #             (a run that needs the installed image makes it first)
 #
 # Runs (tools/hatari-ttp-boot.sh, the interactive ones driven through the
@@ -40,19 +40,28 @@
 #               installer's table agrees with the kernel's (acsipart's check,
 #               else it refuses) and lists p3 RAW and p4 LNX; the root is
 #               installed onto acsi0p4 in the chain and booted from there
+#   folder      the files in a folder STLX with LINUX.CFG (root= pointing at
+#               a wrong partition on purpose) and no ROOT.TGZ in the root
+#               directory, install=acsi0p2,force,cfg: the installer finds
+#               ROOT.TGZ through the folder the loader names, swaps the
+#               install and boot lines of LINUX.CFG with the partition it
+#               wrote and leaves every other byte of the TOS partition's
+#               files alone (checked with mtools on the host); then the
+#               image boots with an empty parameter line, through the file,
+#               to the prompt
 #
 # Exit status: 0 all passed; 1 setup (a missing build, an image that could
 # not be made); 2 the unattended install did not finish; 3 the installed root
 # did not boot to the prompt, show the marker or keep the file; 4 the TOS
 # partition changed; 5 the interactive path failed; 6 the id refusal failed;
 # 7 the extent refusal failed; 8 the marker refusal failed; 9 the redo failed;
-# 10 the XGM run failed. The first failure's code is returned after the
+# 10 the XGM run failed; 11 the folder run failed. The first failure's code is returned after the
 # remaining runs were skipped; results.txt in DIR lists every run's verdict.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir=$here/build/install-test
 opts="cpu=16 cache=on"
-runs="install boot2 boot3 interactive id extent marker redo xgm"
+runs="install boot2 boot3 interactive id extent marker redo xgm folder"
 while getopts "d:o:r:h" opt; do
   case $opt in
     d) dir=$OPTARG ;; o) opts=$OPTARG ;; r) runs=$OPTARG ;;
@@ -343,6 +352,66 @@ if want xgm && [ $code -eq 0 ]; then
     verdict xgm "passed (p3 RAW and p4 LNX in the chain, the kernel agreed, root installed on p4 and booted)"
   else
     verdict xgm "FAILED (see $dir/xgm.log, $dir/xgm-boot.log)"; code=10
+  fi
+fi
+
+# ---- folder: everything in \STLX, found through stlxdir=, LINUX.CFG swapped, booted by it ----
+write_cfg_fixture() { # FILE: the shipped shape, root= on a wrong partition so the swap must fix it
+  sed 's/$/\r/' > "$1" <<'CFG'
+# LINUX.CFG test fixture: the shape tools/build-all.sh ships
+kernel=VMLINUX.BIN
+# cpu=16 cache=on
+# the installer swaps the # between the next line and the boot line
+initrd=INSTALL.CPI
+--
+# root=/dev/acsi0p9 rw rdinit=/none init=/init
+CFG
+}
+scenario_folder_boot() {
+  cat <<'EOF'
+wait-screen / #
+type cat /etc/stlx-installed; echo ok-"0"
+wait-screen ok-0
+shot folder-marker
+type poweroff
+EOF
+}
+if want folder && [ $code -eq 0 ]; then
+  echo "== folder: files in \STLX, install=acsi0p2,force,cfg, LINUX.CFG swapped, booted through it"
+  fimg=$dir/folder.img
+  rm -rf "$dir/fboot" && mkdir -p "$dir/fboot/STLX" || exit 1
+  cp "$dir/boot/LINUX.TTP" "$dir/boot/VMLINUX.BIN" "$dir/boot/INSTALL.CPI" "$dir/boot/ROOT.TGZ" "$dir/fboot/STLX/" || exit 1
+  write_cfg_fixture "$dir/fboot/STLX/LINUX.CFG"
+  sed -e 's/^initrd=/# initrd=/' -e 's|^# root=/dev/acsi0p9|root=/dev/acsi0p2|' "$dir/fboot/STLX/LINUX.CFG" > "$dir/folder-cfg.want"
+  printf '#Z 01 C:\\STLX\\LINUX.TTP@\r\n' > "$dir/fboot/EMUDESK.INF"
+  blank_image "$fimg" "$dir/fboot" || exit 1
+  ok=
+  if install_run "$fimg" folder "install=acsi0p2,force,cfg" &&
+     grep -q "stlx install: LINUX.TTP was started from /STLX" "$dir/folder.log" &&
+     grep -q "stlx install: source: acsi0p1 /STLX/ROOT.TGZ" "$dir/folder.log" &&
+     grep -q "stlx install: LINUX.CFG written" "$dir/folder.log"; then
+    # the TOS partition starts at sector 1; its files as the host reads them
+    MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" ::/STLX/LINUX.CFG > "$dir/folder-cfg.got" 2>/dev/null
+    same=1
+    for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ; do
+      MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" "::/STLX/$f" 2>/dev/null | cmp -s - "$dir/boot/$f" || same=
+    done
+    if cmp -s "$dir/folder-cfg.got" "$dir/folder-cfg.want" && [ -n "$same" ]; then
+      scenario_folder_boot > "$dir/folder-boot.drive"
+      if STLX_DRIVE=$dir/folder-boot.drive "$boot" -I "$fimg" -C -Q -K "$drive" -s "$dir/folder-boot.png" -n 60000 \
+           -l "$dir/folder-boot.log" > "$dir/folder-boot.out" 2>&1 &&
+         grep -q "command line: root=/dev/acsi0p2 rw rdinit=/none init=/init stlxdir=/STLX" "$dir/folder-boot.log" &&
+         driven_to_end "$dir/folder-boot.log" && has "$dir/folder-marker.png" "onto acsi0p2"; then
+        ok=1
+      fi
+    else
+      echo "   LINUX.CFG or another file differs from what was expected (folder-cfg.got / .want)" >&2
+    fi
+  fi
+  if [ -n "$ok" ]; then
+    verdict folder "passed (ROOT.TGZ found in \\STLX via stlxdir, LINUX.CFG swapped byte-exact, booted through it)"
+  else
+    verdict folder "FAILED (see $dir/folder.log, $dir/folder-boot.log)"; code=11
   fi
 fi
 

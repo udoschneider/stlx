@@ -5,9 +5,21 @@
  *   LINUX.TTP kernel=<file> [initrd=<file>] [addr=<hex>] [cpu=8|16]
  *             [cache=on|off] -- <kernel command line>
  *
+ * Started with an empty parameter line, the program reads the same words
+ * from LINUX.CFG in its directory instead: the lines joined with spaces, a
+ * '#' starting a comment that runs to the end of its line, CR LF or LF line
+ * ends. The desktop's parameter dialog takes about 53 characters and EmuCON
+ * 76, which a real command line outgrows; the file does not. A typed line
+ * is used as typed and the file is not read.
+ *
  * Files are opened through GEMDOS relative to the current directory, which
  * TOS sets to the program's directory when it starts a program from the
- * desktop. The kernel image (vmlinux.bin) and an optional initramfs cpio are
+ * desktop. That directory is also handed to the kernel as the last word of
+ * its command line, "stlxdir=/FOLDER" (Unix form, no drive, "/" for the
+ * root directory), so the installer can look for ROOT.TGZ and LINUX.CFG
+ * where this program was started from. The kernel passes a word it does
+ * not know to init as an environment variable.
+ * The kernel image (vmlinux.bin) and an optional initramfs cpio are
  * read into this program's TPA, then a stub copied to the top of RAM moves
  * the kernel to its link address (0x1000, or addr=), the initrd to the top
  * of RAM, and enters the kernel with the handoff block described in
@@ -117,6 +129,15 @@ static long Fread(u16 fd, u32 count, void *buf)
 	__asm__ volatile("movel %3,%%sp@-\n\tmovel %2,%%sp@-\n\tmovew %1,%%sp@-\n\tmovew #0x3f,%%sp@-\n\ttrap #1\n\tlea %%sp@(12),%%sp"
 			 : "=r"(r) : "r"(fd), "r"(count), "r"(buf) : GEMDOS_CLOBBER);
 	return r;
+}
+
+static long Dgetpath(char *buf, u16 drive)
+{
+	register long ret __asm__("d0");
+
+	__asm__ volatile("movew %2,%%sp@-\n\tmovel %1,%%sp@-\n\tmovew #0x47,%%sp@-\n\ttrap #1\n\taddql #8,%%sp"
+			 : "=r"(ret) : "g"(buf), "g"(drive) : GEMDOS_CLOBBER);
+	return ret;
 }
 
 static long Fseek(long offset, u16 fd, u16 mode)
@@ -288,7 +309,80 @@ static u32 cookie(u32 id)
 	return 0;
 }
 
-static char args[128];
+#define CFG_NAME	"LINUX.CFG"
+#define ARGS_MAX	512		/* the joined file; the basepage gives 126 */
+
+static char args[ARGS_MAX];
+static char cfg[1024];
+static char folder[80];		/* "stlxdir=" + a GEMDOS path (64 + 1) */
+
+/*
+ * The words of LINUX.CFG into args: every line joined with one space, a
+ * '#' and the rest of its line dropped, CR, LF and tabs as spaces, runs of
+ * spaces collapsed. Returns the length, 0 when there is no file or it does
+ * not fit (a message has been printed).
+ */
+static int read_cfg(void)
+{
+	long fd, got, i, n = 0;
+	int space = 1, comment = 0;
+
+	fd = Fopen(CFG_NAME, 0);
+	if (fd < 0)
+		return 0;
+	got = Fread(fd, sizeof(cfg), cfg);
+	Fclose(fd);
+	if (got <= 0)
+		return 0;
+	if (got == sizeof(cfg)) {
+		say(CFG_NAME " is longer than 1023 bytes");
+		return 0;
+	}
+	for (i = 0; i < got; i++) {
+		char c = cfg[i];
+
+		if (c == '\n' || c == '\r') {
+			comment = 0;
+			c = ' ';
+		} else if (comment) {
+			continue;
+		} else if (c == '#') {
+			comment = 1;
+			continue;
+		} else if (c == '\t') {
+			c = ' ';
+		}
+		if (c == ' ') {
+			if (space)
+				continue;
+			space = 1;
+		} else {
+			space = 0;
+		}
+		if (n == ARGS_MAX - 1) {
+			say(CFG_NAME " holds more than 511 characters of options");
+			return 0;
+		}
+		args[n++] = c;
+	}
+	while (n && args[n - 1] == ' ')
+		n--;
+	args[n] = 0;
+	return n;
+}
+
+/* "stlxdir=/FOLDER": the current directory in Unix form, without the drive */
+static void folder_word(void)
+{
+	char *p = put_str(folder, "stlxdir="), *q;
+
+	*p = 0;
+	if (Dgetpath(p, 0) < 0 || !*p)
+		put_str(p, "\\");
+	for (q = p; *q; q++)
+		if (*q == '\\')
+			*q = '/';
+}
 
 long ttp_main(struct basepage *bp)
 {
@@ -311,6 +405,27 @@ long ttp_main(struct basepage *bp)
 	for (i = 0; i < n; i++)
 		args[i] = bp->p_cmdlin[1 + i];
 	args[n] = 0;
+	for (i = 0; i < n && args[i] == ' '; i++)
+		;
+	if (i == n) {
+		/* nothing typed: the file in this directory */
+		n = read_cfg();
+		if (!n) {
+			say("no parameters and no " CFG_NAME " in this folder");
+			say("usage: LINUX.TTP kernel=<file> [initrd=<file>] [addr=<hex>]");
+			say("       [cpu=8|16] [cache=on|off] -- <kernel command line>");
+			say("or the same words in " CFG_NAME ", one or more lines, # a comment");
+			return 1;
+		}
+		q = put_str(line, CFG_NAME ": ");
+		for (i = 0; args[i] && q < line + sizeof(line) - 4; i++)
+			*q++ = args[i];
+		if (args[i])
+			q = put_str(q, "...");
+		*q = 0;
+		say(line);
+	}
+	folder_word();
 
 	/* loader options up to "--", then the kernel command line verbatim */
 	p = args;
@@ -428,6 +543,16 @@ long ttp_main(struct basepage *bp)
 	for (i = 0; cmdline[i] && i < CMDLINE_MAX - 1; i++)
 		q[i] = cmdline[i];
 	q[i] = 0;
+	/* then our folder as the last word, for the installer */
+	if (i + 1 + (long)(put_str(line, folder) - line) >= CMDLINE_MAX - 1) {
+		say("the kernel command line is longer than 255 characters");
+		Super(old_ssp);
+		return 1;
+	}
+	if (i)
+		q[i++] = ' ';
+	put_str(q + i, folder);
+	cmdline = q;
 
 	p = put_str(line, "RAM ");
 	p = put_dec(p, phystop / 1024);

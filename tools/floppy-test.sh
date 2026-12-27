@@ -50,7 +50,7 @@ if [ -z "$fdir" ]; then
 fi
 fdir=$(cd "$fdir" && pwd) || exit 1
 [ -f "$fdir/disk1.$ext" ] && [ -f "$fdir/VERSION.TXT" ] || { echo "floppy-test: no disk1.$ext or VERSION.TXT in $fdir (tools/dist.sh)" >&2; exit 1; }
-for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT; do
+for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG; do
   [ -f "$rel/$f" ] || { echo "floppy-test: no $rel/$f" >&2; exit 1; }
 done
 disks=$(ls "$fdir"/disk[0-9]*.$ext | wc -l)
@@ -115,7 +115,7 @@ if [ $driver_status -ne 0 ] || ! grep -q "^shell-drive: quit" "$log"; then
 fi
 
 code=0
-for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT VERSION.TXT; do
+for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG VERSION.TXT; do
   want=$rel/$f; [ "$f" = VERSION.TXT ] && want=$fdir/VERSION.TXT
   if [ ! -f "$work/hd/STLX/$f" ]; then echo "   $f: missing"; code=3
   elif ! cmp -s "$work/hd/STLX/$f" "$want"; then echo "   $f: differs"; code=3

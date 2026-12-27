@@ -21,21 +21,32 @@
 #   3. asks before writing over an ext2 that carries /etc/stlx-installed (a
 #      finished install) or a FAT or other data; an ext2 without the marker
 #      is an interrupted install and the offer is to redo it;
-#   4. finds ROOT.TGZ on a TOS partition (mounted read-only, never written);
+#   4. finds ROOT.TGZ on a TOS partition (mounted read-only): first in the
+#      folder LINUX.TTP was started from, which the loader names on the
+#      kernel command line as stlxdir=/FOLDER, then in the root directory
+#      and the first-level folders of every TOS partition; more than one
+#      is listed and asked about (refused under force);
 #   5. says what it will do, counts down 5 s, then mkfs.ext2 -L stlxroot,
 #      gunzip -c | tar -x, install.log into the new root, sync, and the
 #      marker /etc/stlx-installed last, so a root without it is one the
 #      power went out on;
 #   6. unmounts, mounts again read-only and checks /init and the marker
-#      before saying "done".
+#      before saying "done";
+#   7. offers to write the boot line into LINUX.CFG next to ROOT.TGZ: the
+#      line carrying initrd= gets a "# ", the commented root= line loses
+#      its "#" and names the partition just written, every other byte stays
+#      (CR LF included). This is the one write to a TOS partition, it is
+#      opt-in, and when the two lines are not found the file is left alone
+#      and the line to type is printed instead.
 #
 # "install=acsiDpN" on the kernel command line (the kernel hands init
 # "key=value" words as environment) names the target without the question,
 # "install=acsiDpN,force" also answers yes to the overwrite questions and
 # powers off when done: the unattended Hatari run of tools/install-test.sh.
-# The id check stands under force as well, and the target, its id and the
-# countdown are printed on every path, because a command line copied from
-# the test onto a real machine must not wipe anything silently.
+# force does not answer the LINUX.CFG question: "install=acsiDpN,force,cfg"
+# does. The id check stands under force as well, and the target, its id and
+# the countdown are printed on every path, because a command line copied
+# from the test onto a real machine must not wipe anything silently.
 #
 # Output goes to the ST screen (/dev/tty0) and, when /dev/console is some
 # other console (Hatari's NatFeats log), there too, prefixed "stlx install:",
@@ -143,9 +154,10 @@ cat /tmp/table >> $LOGFILE
 
 # ---- the target -------------------------------------------------------------
 
-force=
+force= cfg=
 target=${install%%,*}
-case $install in *,force|force,*|*,force,*) force=1 ;; esac
+case ,$install, in *,force,*) force=1 ;; esac
+case ,$install, in *,cfg,*) cfg=1 ;; esac
 if [ -z "$target" ]; then
 	ask "Install to which partition (acsi0p2, or a number on acsi0)?"
 	target=$ans
@@ -202,23 +214,65 @@ esac
 
 # ---- the source -------------------------------------------------------------
 
-source=
+# the folder LINUX.TTP was started from, as the loader passes it ("/STLX";
+# "/" for the root directory); an older loader passes nothing
+dir=${stlxdir:-}
+case $dir in /*) dir=${dir%/} ;; *) dir= ;; esac
+[ -z "${stlxdir:-}" ] || say "LINUX.TTP was started from ${stlxdir}"
+tosparts=
 while read -r d n id start size kind content check extra; do
 	[ "$kind" = TOS ] && [ "$content" = fat ] || continue
 	[ "${d}p$n" != "$target" ] || continue
-	if mount -t msdos -o ro /dev/${d}p$n $TOS 2>>$LOGFILE; then
-		if [ -f $TOS/ROOT.TGZ ]; then
-			source=${d}p$n
-			break
+	tosparts="$tosparts ${d}p$n"
+done < /tmp/table
+# candidates are "partition:folder" words, the folder "" for the root directory
+candidates=
+scan_tos() { # loader-folder | fallback
+	local p sub
+	for p in $tosparts; do
+		if ! mount -t msdos -o ro /dev/$p $TOS 2>>$LOGFILE; then
+			say "$p: FAT does not mount (a TOS partition must be 8 MB or more to be FAT16 to Linux)"
+			continue
+		fi
+		if [ "$1" = loader-folder ]; then
+			[ ! -f "$TOS$dir/ROOT.TGZ" ] || candidates="$candidates $p:$dir"
+		else
+			[ ! -f $TOS/ROOT.TGZ ] || candidates="$candidates $p:"
+			for sub in $TOS/*/; do
+				sub=${sub%/}
+				[ -f "$sub/ROOT.TGZ" ] || continue
+				candidates="$candidates $p:/${sub##*/}"
+			done
 		fi
 		umount $TOS
-	else
-		say "${d}p$n: FAT does not mount (a TOS partition must be 8 MB or more to be FAT16 to Linux)"
-	fi
-done < /tmp/table
-[ -n "$source" ] || fail "no TOS partition with ROOT.TGZ found; copy it next to LINUX.TTP"
-set -- $(ls -l $TOS/ROOT.TGZ)
-say "source: $source:\\ROOT.TGZ ($(($5 / 1024)) KB)"
+	done
+}
+[ -z "$dir" ] || scan_tos loader-folder
+[ -n "$candidates" ] || scan_tos fallback
+set -- $candidates
+[ $# -gt 0 ] || fail "no TOS partition with ROOT.TGZ found; copy it next to LINUX.TTP"
+if [ $# -gt 1 ]; then
+	say "ROOT.TGZ is in more than one place:"
+	i=0
+	for c in "$@"; do
+		i=$((i + 1))
+		say "  $i: ${c%%:*} ${c#*:}/ROOT.TGZ"
+	done
+	[ -z "$force" ] || fail "more than one ROOT.TGZ (above); remove the others or run without force"
+	ask "Take which one (1-$#)?"
+	case $ans in [1-9]|[1-9][0-9]) [ "$ans" -le $# ] || fail "not a number from the list" ;; *) fail "not a number from the list" ;; esac
+	i=0
+	for c in "$@"; do
+		i=$((i + 1))
+		[ $i -eq "$ans" ] && set -- "$c"
+	done
+fi
+source=${1%%:*}
+srcdir=${1#*:}
+mount -t msdos -o ro /dev/$source $TOS 2>>$LOGFILE || fail "$source does not mount again"
+src=$TOS$srcdir/ROOT.TGZ
+set -- $(ls -l "$src")
+say "source: $source $srcdir/ROOT.TGZ ($(($5 / 1024)) KB)"
 
 # ---- writing ----------------------------------------------------------------
 
@@ -240,17 +294,16 @@ mkfs.ext2 -F -L $LABEL /dev/$target >> $LOGFILE 2>&1 || fail "mkfs.ext2 failed (
 mount -t ext2 /dev/$target $TARGET 2>>$LOGFILE || fail "the new ext2 does not mount"
 say "unpacking ROOT.TGZ"
 cd $TARGET || fail "cd $TARGET"
-gunzip -c $TOS/ROOT.TGZ | tar -x 2>>$LOGFILE || fail "tar failed: the root is incomplete"
+gunzip -c "$src" | tar -x 2>>$LOGFILE || fail "tar failed: the root is incomplete"
 cd /
 [ -x $TARGET/init ] && [ -x $TARGET/bin/busybox ] || fail "the unpacked root lacks /init or /bin/busybox"
 mkdir -p $TARGET/etc
 cat $LOGFILE > $TARGET/install.log
 sync
 read -r uptime idle < /proc/uptime
-echo "stlx root installed from $source:\\ROOT.TGZ onto $target, label $LABEL, $uptime s after boot" > $TARGET$MARKER
+echo "stlx root installed from $source $srcdir/ROOT.TGZ onto $target, label $LABEL, $uptime s after boot" > $TARGET$MARKER
 sync
 umount $TARGET || fail "umount $TARGET"
-umount $TOS
 
 mount -t ext2 -o ro /dev/$target $TARGET 2>>$LOGFILE || fail "the installed root does not mount again"
 [ -x $TARGET/init ] || fail "the installed root has no /init"
@@ -260,7 +313,79 @@ sync
 phase=done
 
 say "done: $target holds the stlx root (label $LABEL). It is safe to power off."
-say "Boot it with: LINUX.TTP kernel=VMLINUX.BIN -- root=/dev/$target rw rdinit=/none init=/init"
+bootline="kernel=VMLINUX.BIN -- root=/dev/$target rw rdinit=/none init=/init"
+
+# ---- LINUX.CFG: the boot line in place of the install line -------------------
+
+CR=$(printf '\r')
+set_root() { # line device -> the line with root=/dev/device
+	local w new=
+	for w in $1; do
+		case $w in root=/dev/*) w=root=/dev/$2 ;; esac
+		new="$new${new:+ }$w"
+	done
+	printf '%s' "$new"
+}
+toggle_cfg() { # in out device -> 0 when one initrd= line was commented and one root= line uncommented
+	local l t body cr root=0 initrd=0 bad=0
+	: > "$2"
+	while IFS= read -r l || [ -n "$l" ]; do
+		cr=
+		case $l in *"$CR") cr=$CR; l=${l%"$CR"} ;; esac
+		t=$l
+		while :; do case $t in " "*) t=${t# } ;; "	"*) t=${t#	} ;; *) break ;; esac; done
+		case $t in
+		"#"*)
+			body=${t#"#"}
+			while :; do case $body in " "*) body=${body# } ;; *) break ;; esac; done
+			case " $body " in *" root=/dev/"*) l=$(set_root "$body" "$3"); root=$((root + 1)) ;; esac ;;
+		"") ;;
+		*)
+			case " $t " in
+			*" initrd="*|"initrd="*)
+				case " $t " in *" kernel="*) bad=1 ;; esac
+				l="# $t"; initrd=$((initrd + 1)) ;;
+			*" root=/dev/"*|"root=/dev/"*) l=$(set_root "$t" "$3"); root=$((root + 1)) ;;
+			esac ;;
+		esac
+		printf '%s%s\n' "$l" "$cr" >> "$2"
+	done < "$1"
+	[ $root -eq 1 ] && [ $initrd -eq 1 ] && [ $bad -eq 0 ]
+}
+cfgfile=$TOS$srcdir/LINUX.CFG
+if [ ! -f "$cfgfile" ]; then
+	say "no LINUX.CFG next to ROOT.TGZ; boot with: LINUX.TTP $bootline"
+else
+	if [ -n "$cfg" ]; then
+		say "Write the boot line into LINUX.CFG? (cfg: yes)"
+		ans=yes
+	elif [ -n "$force" ]; then
+		say "LINUX.CFG left as it is (force without cfg)"
+		ans=no
+	else
+		say "LINUX.CFG in $srcdir/ holds the install line. The boot line can replace it now:"
+		say "  initrd=INSTALL.CPI gets a #, root=/dev/$target loses its #, nothing else changes."
+		ask "Write the boot line into LINUX.CFG? Type yes:"
+	fi
+	if [ "$ans" != yes ]; then
+		say "LINUX.CFG unchanged; boot with: LINUX.TTP $bootline"
+	elif ! toggle_cfg "$cfgfile" /tmp/linux.cfg "$target"; then
+		say "LINUX.CFG does not have one initrd= line and one commented root= line to swap; left as it is."
+		say "Boot with: LINUX.TTP $bootline"
+	elif ! mount -o remount,rw /dev/$source $TOS 2>>$LOGFILE; then
+		say "$source does not remount read-write; LINUX.CFG unchanged. Boot with: LINUX.TTP $bootline"
+	else
+		cat /tmp/linux.cfg > "$cfgfile" && sync && mount -o remount,ro /dev/$source $TOS 2>>$LOGFILE
+		if cmp -s /tmp/linux.cfg "$cfgfile"; then
+			say "LINUX.CFG written: LINUX.TTP started without parameters now boots $target. Its lines:"
+			while IFS= read -r l; do say "  ${l%"$CR"}"; done < "$cfgfile"
+		else
+			say "LINUX.CFG does not read back as written; check it, or boot with: LINUX.TTP $bootline"
+		fi
+	fi
+fi
+umount $TOS
+sync
 if [ -n "$force" ]; then
 	poweroff -f
 fi

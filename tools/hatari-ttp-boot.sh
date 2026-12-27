@@ -20,6 +20,14 @@
 #             printed "VFS: Mounted root"
 #   -e TEXT   require TEXT in the log (a line from init, say): exit 7 if absent
 #   -o OPTS   loader options placed before "--" (e.g. "cpu=16 cache=on")
+#   -C        start the loader with an empty parameter line, so that it
+#             reads LINUX.CFG from its folder (-i, -o and the command line
+#             after "--" are then not given to it; the command line is
+#             still what the kernel is expected to print, see below)
+#   -F FILE   copy FILE into the boot directory as LINUX.CFG (not with -I)
+#   -Q        the kernel's console is the screen, not NatFeats: judge the
+#             run by the loader's jump line and, with -K, the driver's exit
+#             status, instead of by the kernel's lines in the log
 #   -x TEXT   expect the loader to refuse: exit 0 when it prints TEXT and
 #             no kernel banner follows
 #   -n VBLS   give up after this many frames (default 4000; mono is 71 Hz)
@@ -81,10 +89,12 @@ vbls=4000
 shot=
 log=
 driver= shotcond=
+emptyline= cfgfile= screen_only=
 machine=megaste clock=16 ram=4
-while getopts "k:t:i:d:AI:Re:o:x:n:s:l:m:c:r:K:S:h" opt; do
+while getopts "k:t:i:d:AI:Re:o:x:n:s:l:m:c:r:K:S:CF:Qh" opt; do
   case $opt in
     k) kernel=$OPTARG ;; t) ttp=$OPTARG ;; i) initrd=$OPTARG ;; d) dir=$OPTARG ;;
+    C) emptyline=1 ;; F) cfgfile=$OPTARG ;; Q) screen_only=1 ;;
     A) acsi=1 ;; I) image=$OPTARG ;; R) require_root=1 ;; e) expect_text=$OPTARG ;;
     o) opts=$OPTARG ;; x) expect=$OPTARG ;; n) vbls=$OPTARG ;;
     s) shot=$OPTARG ;; l) log=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;;
@@ -111,7 +121,8 @@ if [ -z "$image" ]; then
   # the boot directory: what a user would copy onto a TOS medium
   mkdir -p "$dir" || exit 2
   cp -f "$ttp" "$dir/LINUX.TTP" && cp -f "$kernel" "$dir/VMLINUX.BIN" || exit 2
-  rm -f "$dir/INITRD.CPI"
+  rm -f "$dir/INITRD.CPI" "$dir/LINUX.CFG"
+  [ -z "$cfgfile" ] || cp -f "$cfgfile" "$dir/LINUX.CFG" || exit 2
   if [ -n "$initrd" ]; then
     cp -f "$initrd" "$dir/INITRD.CPI" || exit 2
     args="$args initrd=INITRD.CPI"
@@ -121,6 +132,7 @@ elif [ -n "$initrd" ]; then
 fi
 [ -z "$opts" ] || args="$args $opts"
 args="$args -- $cmdline"
+[ -z "$emptyline" ] || args=""
 if [ ${#args} -gt 126 ]; then
   echo "loader arguments are ${#args} characters; TOS passes at most 126: $args" >&2
   exit 2
@@ -197,6 +209,15 @@ if [ -n "$driver" ]; then
 fi
 
 grep -E "^LINUX\.TTP:" "$log"
+if [ -n "$screen_only" ]; then
+  if ! grep -q "^LINUX\.TTP: RAM " "$log"; then
+    echo "the loader did not reach the jump (hatari exit $status); log tail:" >&2
+    grep -v "^WARN : Bus Error reading" "$log" | tail -n 20 >&2
+    exit 5
+  fi
+  [ -z "$driver" ] || [ "$driver_status" -eq 0 ] || exit 1
+  exit 0
+fi
 if [ -n "$expect" ]; then
   if grep -q "Linux version" "$log"; then
     echo "the loader booted the kernel; expected it to refuse with: $expect" >&2

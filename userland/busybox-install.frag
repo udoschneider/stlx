@@ -14,6 +14,8 @@
 # hush's trap and functions for the error shell.
 CONFIG_MKE2FS=y
 CONFIG_MKFS_EXT2=y
+# cmp: the installer reads LINUX.CFG back after writing the boot line into it
+CONFIG_CMP=y
 CONFIG_TAR=y
 CONFIG_FEATURE_TAR_OLDGNU_COMPATIBILITY=y
 CONFIG_FEATURE_TAR_GNU_EXTENSIONS=y

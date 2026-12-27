@@ -57,8 +57,14 @@ What the kernel does with it (`config_BSP`, before any memory is allocated):
 - `cmdline`: copied into the kernel's `command_line` (truncated at
   `COMMAND_LINE_SIZE`, 256 bytes), and it **replaces** `CONFIG_BOOTPARAM_STRING`,
   which is the fallback when no handoff is present, and also when the handoff's
-  line is empty (`LINUX.TTP` run without `--`). The loader passes the whole
-  line; nothing is appended.
+  line is empty. The loader passes the typed line, or the joined lines of
+  `LINUX.CFG` when nothing was typed, and appends one word of its own,
+  `stlxdir=/FOLDER`: the directory it was started from in Unix form without
+  the drive (`/` for the root directory). The kernel does not know the word
+  and hands it to init as an environment variable, which is how the
+  installer finds ROOT.TGZ and LINUX.CFG next to the loader. So the line is
+  never empty, and the loader refuses a line that would not fit in 255
+  characters with the word appended.
 - `initrd_start`/`initrd_end`: reserved and handed to `populate_rootfs`, which
   unpacks the cpio into the rootfs on top of the built-in initramfs, then
   frees the memory. Both zero: no initrd. The kernel frees whole pages, from
