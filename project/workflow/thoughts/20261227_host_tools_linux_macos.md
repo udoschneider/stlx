@@ -112,3 +112,13 @@ host side; that person may sit at a Mac.
   `wiki/Atari ST Networking.md` (ClaudeST's TCP over Hatari's serial port).
 - RFC 1055 (SLIP), RFC 1144 (VJ header compression); libslirp:
   <https://gitlab.freedesktop.org/slirp/libslirp>.
+
+## 2026-12-27: serial-term.py, the first host tool for people
+
+For the maintainer's own Hatari session there was no terminal for the pty: socat and picocom are
+not installed on the dev server, and a Mac has neither by default. A terminal program can't open
+the pty slave next to Hatari, because two readers on one slave split the bytes between them.
+`tools/serial-term.py` makes the pty, links the slave for Hatari's `--rs232-in` / `--rs232-out`,
+and connects the user's terminal to the master. It uses the Python standard library only
+(Ctrl-] quits). Tested on Linux by logging in to the release `disk.img`; not yet tried on
+macOS. It belongs in part 1 of this thought.

@@ -150,6 +150,11 @@ the word the port is free for other programs. `sertest` on the root and
 `tools/serial-xfer.py` on a PC measure a transfer over a null-modem cable;
 the commands are in `project/workflow/`, the MFP serial tty item.
 
+In Hatari, `tools/serial-term.py [LINK]` is the terminal: it makes a pty,
+links its slave at LINK (default `/tmp/stlx-serial`) and connects your
+terminal to it; start Hatari afterwards with `--rs232-in LINK --rs232-out
+LINK`. Ctrl-] quits.
+
 ## Installing on a machine
 
 The disk layout is TOS's business, the installer's is one partition. With a

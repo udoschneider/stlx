@@ -163,6 +163,12 @@ E. Floppies only
    next disk and answer Y again. The files land in a folder STLX inside
    the folder UNARJ.TTP is in; go on with step 3 from there.
 
+F. Logging in over the modem port
+   Add getty=ttyS0 to the end of the root= line in LINUX.CFG. Linux then
+   offers a login on the serial port at 19200 baud, 8N1: connect a
+   terminal (or a PC with a null-modem cable) and log in as root, no
+   password. Without the word the port stays free.
+
 If the TOS partition does not mount, it is probably smaller than 8 MB.
 Sources, build scripts and the design record: the stlx repository.
 TXT
@@ -191,7 +197,8 @@ CFG
       cat <<CFG
 --
 # Boot the installed system; acsi0p2 is the partition the installer wrote
-# (it corrects this line when it wrote another one).
+# (it corrects this line when it wrote another one). Add getty=ttyS0 to it
+# for a login on the modem port (19200 8N1, user root, no password).
 root=/dev/acsi0p2 rw rdinit=/none init=/init
 CFG
     else
