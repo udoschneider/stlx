@@ -122,3 +122,9 @@ the pty slave next to Hatari, because two readers on one slave split the bytes b
 and connects the user's terminal to the master. It uses the Python standard library only
 (Ctrl-] quits). Tested on Linux by logging in to the release `disk.img`; not yet tried on
 macOS. It belongs in part 1 of this thought.
+
+## 2026-12-27: serial-term.py works on macOS
+
+The maintainer logged in through it on a Mac. Hatari's RS232 was pointed at `/tmp/stlx-serial`,
+which linked to `/dev/ttys024`. No code changes were needed. The macOS half of the "transfer and
+login" tools is settled. The SLIP/CSLIP end is still open.

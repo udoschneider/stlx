@@ -321,3 +321,18 @@ and goes on to send, and `serial-xfer.py` reports a short count after 15 s witho
 The criterion passes on recorded numbers, not on a threshold. The numbers decide how urgent
 `thoughts/20261227_mfp_irq_priority_split.md` is, and what the SLIP item's real-hardware loss
 criterion can expect.
+
+## 2026-12-27: The serial login on macOS (maintainer, in Hatari)
+
+The maintainer ran the getty login on a Mac with no Linux tools involved:
+
+- the release `disk.img` with `getty=ttyS0` on LINUX.CFG's boot line;
+- `tools/serial-term.py` started first; it made the link `/tmp/stlx-serial -> /dev/ttys024`;
+- Hatari pointed at that link with `--rs232-in` and `--rs232-out`;
+- LINUX.TTP double-clicked from EmuTOS.
+
+`atarist login:` came up, root logged in with no password, and the hush prompt `/root # `
+appeared. This is the first run of `serial-term.py` on macOS. Its pty and raw-mode code works
+there unchanged.
+
+It does not count toward criterion 4, which needs the Mega STE and a real host.
