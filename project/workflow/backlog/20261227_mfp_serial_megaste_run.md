@@ -29,7 +29,7 @@ went straight to `backlog/`, with no new spar. The code they test has shipped: t
 (`drivers/tty/serial/atarist_mfp.c`, kernel patch 0008), `userland/sertest.c` (`/bin/sertest` on
 the root) and `tools/serial-xfer.py`.
 
-`active/20261227_slip_networking.md` depends on this item, because its real-hardware loss
+`completed/20261227_slip_networking.md` depends on this item, because its real-hardware loss
 criterion can't expect anything until these numbers exist. The MFPSPD/RSVE spawn-out and the
 urgency of `thoughts/20261227_mfp_irq_priority_split.md` also wait on them.
 
@@ -96,7 +96,7 @@ criterion can expect.
 
 - `completed/20261227_mfp_serial_tty.md`: the driver's design, the receive ring and RTS handling, the
   Hatari tests.
-- `active/20261227_slip_networking.md`: the consumer of the numbers.
+- `completed/20261227_slip_networking.md`: the consumer of the numbers.
 - `thoughts/20261227_mfp_irq_priority_split.md`: the remedy if the overrun counts are bad.
 - `project/lessons.md` § "Keep an MFP handler to microseconds".
 
@@ -106,6 +106,8 @@ criterion can expect.
       `/proc/tty/driver/…`.
 - [ ] The 64 KB transfer runs on the Mega STE at 19200, with RTS/CTS and without; the item records
       the overrun counts and checksum results (passes on recorded numbers, not on a threshold).
+- [ ] Mega STE: `ping -c 100` to a host over a null-modem cable at 19200 runs; the loss rate is
+      recorded (passes on recorded numbers, not on a threshold).
 
 ## Out of scope
 
@@ -117,7 +119,7 @@ criterion can expect.
 ## 2026-12-27: Run C, SLIP pings, for the networking item's criterion 5
 
 Added so that one hardware session covers both items: criterion 5 of
-`active/20261227_slip_networking.md` is 100 pings over the null-modem cable at 19200, its loss rate
+`completed/20261227_slip_networking.md` is 100 pings over the null-modem cable at 19200, its loss rate
 recorded, no threshold. Do runs A and B first: they need the same cable and a free port, and `slipup`
 keeps the port until `sliphold` is killed. A release from after this date is needed (`slipup` on the
 root). The PC needs libslirp (`apt install libslirp0`).
@@ -145,3 +147,19 @@ Stop slip-host.py with Ctrl-C after each run; its last line has the `damaged` co
 
 If nothing comes back at all, run `ping -s 0`: short packets that get through point to overruns, none
 at all to the cable or the port.
+
+## 2026-12-27: Criteria revision, the SLIP pings join
+
+Maintainer's decision: criterion 5 of the networking item (`completed/20261227_slip_networking.md`)
+moves here word for word as **criterion 3**, so that item can close. Its runbook is runs C and D
+above. That item no longer waits for this one.
+
+Reading the results:
+
+- The round trip can't be shorter than about 90 ms at 19200 (86 bytes each way). Hatari showed 49 ms
+  on average with a 32 MHz CPU, so its timing says nothing about the real line.
+- `overruns` in `ifconfig sl0` counts compressed packets, not losses (`slip.c`). The error numbers are
+  `errors` there, `oe:`/`fe:` in `/proc/tty/driver/atarist_mfp` (printed only when non-zero), and
+  `damaged` in slip-host.py's last line.
+- `tools/slip-host.py --device` has not yet been run on a real serial port. On a Mac the device is
+  `/dev/cu.usbserial-...`.

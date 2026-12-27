@@ -148,7 +148,7 @@ default `min_free_kbytes` (128 KB) and the watermarks above it held back some 23
 took 256 KB and another 32 KB, and idle workqueue rescuers cost about 11 KB each. A gap of 300 KB
 between `MemFree` and `MemAvailable` is the hint. Read the boot log's "hash table entries" lines,
 then see what nugget-linux does for the same subsystem before declaring a limit. (From
-`active/20261227_slip_networking.md`.)
+`completed/20261227_slip_networking.md`.)
 
 ### "Out of memory" with 284 KB free means no contiguous block: shrink the process, not the workload
 
@@ -157,7 +157,7 @@ threaded uClibc put about 32 KB of tables and buffers into each, so BusyBox need
 failed under fragmentation, on and off, which looks like a flaky test. Reordering the work, `sync` and
 `min_free_kbytes` did nothing; a C library without threads halved the block and everything passed.
 Read the "Normal/DMA: n*4kB ..." line of the failure report before trying cures. (From
-`active/20261227_slip_networking.md`.)
+`completed/20261227_slip_networking.md`.)
 
 ### Generic kernel code still has odd-address accesses; the first use of a driver on a 68000 is the test
 
@@ -165,7 +165,7 @@ Read the "Normal/DMA: n*4kB ..." line of the failure report before trying cures.
 leave. Every CPU that tolerates it hides it, and here ping worked and the first compressed TCP packet
 panicked with an address error. Run the data path a driver is there for, not only its bring-up; then
 `addr2line -fe vmlinux.unstripped PC` and `put_unaligned()`. (From
-`active/20261227_slip_networking.md`.)
+`completed/20261227_slip_networking.md`.)
 
 ### Measure a subsystem's size with a driver configured in; dead code elimination drops the rest
 

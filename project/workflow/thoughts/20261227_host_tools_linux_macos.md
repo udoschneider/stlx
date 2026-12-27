@@ -30,7 +30,7 @@ its own, for Linux and for CI:
 | Byte transfer with checksums | `tools/serial-xfer.py` (`--pty` for Hatari, `--device` for a port) | Linux, Python stdlib |
 | Log in, drive a shell | `tools/serial-login.py` (Hatari pty only) | Linux, Python stdlib |
 | A terminal on the line | nothing stlx-specific: `picocom`, `screen`, `minicom`, `cu` | either |
-| The network end for SLIP/CSLIP | planned in `active/20261227_slip_networking.md`: slirp on a pty | Linux, nothing written |
+| The network end for SLIP/CSLIP | planned in `completed/20261227_slip_networking.md`: slirp on a pty | Linux, nothing written |
 | Routing the ST's packets onward | not decided | — |
 
 The thought: make this one documented set of host tools that runs on **Linux and macOS**, is
@@ -103,7 +103,7 @@ host side; that person may sit at a Mac.
 
 ## References
 
-- `active/20261227_slip_networking.md`: "The host side: slirp, the same on both targets"; its
+- `completed/20261227_slip_networking.md`: "The host side: slirp, the same on both targets"; its
   criteria 1-3 are what part 2 must serve.
 - `completed/20261227_mfp_serial_tty.md`: `tools/serial-xfer.py`, `tools/serial-login.py`, the
   Hatari facts (pty for `--rs232-in`, no RTS to the host, no baud pacing), and the Mega STE
@@ -131,7 +131,7 @@ login" tools is settled. The SLIP/CSLIP end is still open.
 
 ## 2026-12-27: The SLIP/CSLIP end exists: tools/slip-host.py
 
-Built in `active/20261227_slip_networking.md`: libslirp loaded through ctypes, with SLIP framing and
+Built in `completed/20261227_slip_networking.md`: libslirp loaded through ctypes, with SLIP framing and
 VJ compression in Python, for a pty or a real port. The maintainer reached the internet through it
 from Hatari with the package made for the Mac. That answers part 2 of this thought (user space, CSLIP
 included). A real serial port has not been tried yet.

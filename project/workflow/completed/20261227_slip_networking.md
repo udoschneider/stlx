@@ -12,6 +12,7 @@ depends_on: [mfp_serial_tty]
 | Thought | 2026-12-27 |
 | Backlog | 2026-12-27 |
 | Active  | 2026-12-27 |
+| Completed | 2026-12-27 |
 
 ## 2026-12-27: Initial thought
 
@@ -96,8 +97,6 @@ the second is answered by criteria 1 and 5.
       condition).
 - [x] With NET, INET, SLIP and the MFP tty in the default kernel and `sl0` up, `MemAvailable` in
       rootinit on the Mega STE 4 MB configuration is ≥ 700 KB; the number is recorded.
-- [ ] Mega STE: `ping -c 100` to a host over a null-modem cable at 19200 runs; the loss rate is
-      recorded (passes on recorded numbers, not on a threshold).
 
 ## Out of scope
 
@@ -317,3 +316,66 @@ reached the host, which was also the demo. Not recorded: the macOS and libslirp 
 slip-host's packet counts.
 
 Only criterion 5, the Mega STE pings, is open.
+
+## 2026-12-27: Criteria revision, criterion 5 moves out
+
+Maintainer's decision: criterion 5 needs the Mega STE and a null-modem cable, so it moves word for
+word to `backlog/20261227_mfp_serial_megaste_run.md`, which already holds its runbook (runs C and D).
+This item closes on what the emulator and the by-hand internet check show.
+
+**Criterion 5 removed** (now criterion 3 of that item): "Mega STE: `ping -c 100` to a host over a
+null-modem cable at 19200 runs; the loss rate is recorded (passes on recorded numbers, not on a
+threshold)."
+
+**The maintainer's 100 pings in Hatari don't count for it.** Hatari ran with a 32 MHz CPU: 100 of 100
+received, rtt 39.4/48.8/53.0 ms, `rx:193001` with no error counts in `/proc/tty/driver/atarist_mfp`.
+An 84-byte packet and its two framing bytes take 44.8 ms one way at 19200, so a real line can't
+answer in under about 90 ms: the emulated line is faster than the real one, and it can't overrun.
+
+In `ifconfig sl0`, `overruns` is not an error count here: `slip.c` adds the number of compressed
+packets to it (762 and 762 in that run), and `collisions` holds VJ misses. Look at `errors` and at
+the driver's `oe:`.
+
+## 2026-12-27: Close-out
+
+Fresh runs on the release kernel and root, all passed:
+
+| Criterion | Run | Result |
+| --- | --- | --- |
+| 1, `sl0` over CSLIP, ping | `tools/slip-test.sh` | 20 of 20, 0 % loss |
+| 2, `nc` to a host listener | `tools/slip-test.sh` | a line in each direction; 16 KB there and back identical |
+| 3, the internet by name | the maintainer, by hand; `slip-test.sh -N example.com` here | towel.blinkenlights.nl by name; here HTTP/1.1 200 OK |
+| 4, memory, `sl0` up | `tools/slip-test.sh` | `MemAvailable` 792 KB, floor 700 |
+
+Regression, also fresh and passed: `serial-test.sh` with and without `-L`, `shell-test.sh` (ext2 and
+initramfs roots), `install-test.sh` (all eight runs), `floppy-test.sh`, `hatari-boot.sh`,
+`slip-vj-test.py`. No allocation failure or panic in the logs.
+
+**Correction to step 2:** the shell test's pipeline in a second terminal had failed once in six ext2
+runs, not once in five, before the C library change.
+
+**Out of scope, nothing drifted in** (checked in the built configs and the driver):
+- No Ethernet, wireless, PPP or IPv6 in the kernel; the only network driver is SLIP.
+- No SCSI→Ethernet, no WiFi router.
+- Nothing listens: no telnetd, inetd or `nc` server, no ptys.
+- No baud-mod speeds; `slipup` is fixed at 19200.
+
+**Beyond the criteria**, each needed to meet them and described in step 2: the thread-free C library,
+kernel patches 0012 and 0013, `POSIX_TIMERS` and the IPv4 trims in 0014, the smaller installer
+BusyBox.
+
+**Spawn-outs:**
+- `backlog/20261227_mfp_serial_megaste_run.md`: criterion 5, with runs C and D.
+- `project/lessons.md`, Kernel: MemFree against MemAvailable; odd-address accesses in generic code;
+  "out of memory" that means no contiguous block.
+- `thoughts/20261227_host_tools_linux_macos.md`: `tools/slip-host.py` is its SLIP part.
+
+**Open question from the initial thought, not answered here:** whether a 2 MB / 8 MHz STFM gets a
+kernel without NET. Networking costs it the same memory, and no 2 MB run was made.
+
+## 2026-12-27: Implementation notes
+
+**Intervention: major.** Step 1 concluded that no patch could rescue the memory floor. The
+maintainer's question about nugget-linux showed that wrong: runtime memory had been left out. The
+answer changed the design (nugget's memory settings, one default kernel, the floor at 700 KB). The
+maintainer also moved criterion 5 out.
