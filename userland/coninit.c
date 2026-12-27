@@ -34,24 +34,30 @@ static int tty = -1;
 
 static void say(const char *fmt, ...)
 {
+	static const char prefix[] = "stlx coninit: ";
+	const int plen = sizeof(prefix) - 1;
 	char line[200];
 	va_list ap;
 	int n;
 
+	memcpy(line, prefix, plen);
 	va_start(ap, fmt);
-	n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
+	n = vsnprintf(line + plen, sizeof(line) - plen - 1, fmt, ap);
 	va_end(ap);
 	if (n < 0)
 		return;
+	n += plen;
 	if (n > (int)sizeof(line) - 2)
 		n = sizeof(line) - 2;
 	line[n++] = '\n';
-	write(1, "stlx coninit: ", 14);
+	/*
+	 * One write a line: Hatari logs its own messages into the same file,
+	 * and one that lands between two writes splits the line the tests
+	 * look for.
+	 */
 	write(1, line, n);
-	if (tty >= 0) {
-		write(tty, "stlx coninit: ", 14);
+	if (tty >= 0)
 		write(tty, line, n);
-	}
 }
 
 /* One line from the console, canonical mode: returns the length, -1 on timeout, -2 on error. */
