@@ -12,7 +12,8 @@
 #         pages are contiguous), so every process shares BusyBox's text.
 #         The measured alternative (the BusyBox item); not installed.
 #   -e    the ext2 root: DIR/root/, the content of the ACSI partition with
-#         BusyBox, its links, /init = stlxinit (userland/stlxinit.c) and /etc,
+#         BusyBox, its links, /init = stlxinit (userland/stlxinit.c), which
+#         /sbin/init also points at, and /etc,
 #         plus DIR/nodes for tools/mkacsi-image.sh -n (device nodes are made
 #         by debugfs, no root privileges needed). Here the kernel copies the
 #         text per process (mm/nommu.c do_mmap_private), which is what the
@@ -95,6 +96,11 @@ stage_ext2() { # DIR/root and DIR/nodes
     ln -s /bin/busybox "$r$p"
   done < "$bb/busybox.links"
   cp "$init" "$r/init" && chmod 755 "$r/init"
+  # /sbin/init is the kernel's first choice when the command line names no
+  # init=: point it at stlxinit, not at BusyBox, whose init without an
+  # inittab respawns shells on tty2-4 that this root has no nodes for, a
+  # storm of "exited. Scheduling for restart" over the screen
+  ln -sf /init "$r/sbin/init"
   printf '%s' "$profile" > "$r/etc/profile"
   echo "$nodes" > "$dir/nodes"
   printf 'root: %d KB, %d links, nodes in %s\n' "$(du -sk "$r" | cut -f1)" "$(grep -c . "$bb/busybox.links")" "$dir/nodes"

@@ -260,7 +260,7 @@ sync
 phase=done
 
 say "done: $target holds the stlx root (label $LABEL). It is safe to power off."
-say "Boot it with: LINUX.TTP kernel=VMLINUX.BIN -- console=tty0 root=/dev/$target rw rdinit=/none init=/init"
+say "Boot it with: LINUX.TTP kernel=VMLINUX.BIN -- root=/dev/$target rw rdinit=/none init=/init"
 if [ -n "$force" ]; then
 	poweroff -f
 fi

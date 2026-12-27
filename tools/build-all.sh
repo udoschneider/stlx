@@ -116,11 +116,15 @@ B. Install
 C. Boot Linux
    7. Open LINUX.TTP again with
 
-        kernel=VMLINUX.BIN -- console=tty0 root=/dev/acsi0p2 rw rdinit=/none init=/init
+        kernel=VMLINUX.BIN -- root=/dev/acsi0p2 rw rdinit=/none init=/init
 
       where acsi0p2 is the partition from step 4 (acsi0 = the first ACSI
-      device, p2 = the second partition). After 8 to 15 s a shell prompt
-      appears; poweroff and reboot work from it.
+      device, p2 = the second partition). Type the whole line: the kernel
+      puts its messages and the shell on the screen without a console=
+      word, but without rdinit=/none it runs the installer's initramfs
+      again, and without init=/init an older root runs BusyBox init, which
+      fills the screen with "exited. Scheduling for restart". After 8 to
+      15 s a shell prompt appears; poweroff and reboot work from it.
 
 D. SD cards (ACSI2STM, UltraSatan), with a PC at hand
    Write disk.img to the card instead (dd, or any raw image writer): it
