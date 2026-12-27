@@ -11,6 +11,7 @@ band: later
 | Thought | 2026-12-27 |
 | Backlog | 2026-12-27 |
 | Active  | 2026-12-27 |
+| Completed | 2026-12-27 |
 
 ## 2026-12-27: Initial thought
 
@@ -120,14 +121,13 @@ counts against the SLIP item's 1024 KB floor.
 
 ## Acceptance criteria
 
-- [ ] Hatari: a `tools/` script connects Hatari's RS232 to a pty and sends a 64 KB random file
+- [x] Hatari: a `tools/` script connects Hatari's RS232 to a pty and sends a 64 KB random file
       host→ST and ST→host at 19200 8N1; checksums match both ways.
-- [ ] A `getty` on the modem port in Hatari lets you log in from the pty's host side to a working
+- [x] A `getty` on the modem port in Hatari lets you log in from the pty's host side to a working
       BusyBox shell; `stty` reports 19200.
-- [ ] Overrun and framing errors are counted and visible through `TIOCGICOUNT` and
-      `/proc/tty/driver/…`.
-- [ ] The 64 KB transfer runs on the Mega STE at 19200, with RTS/CTS and without; the item records
-      the overrun counts and checksum results (passes on recorded numbers, not on a threshold).
+
+Criteria 3 (error counts) and 4 (the Mega STE runs) moved to
+`backlog/20261227_mfp_serial_megaste_run.md`; see the criteria revision below.
 
 ## Out of scope
 
@@ -336,3 +336,61 @@ appeared. This is the first run of `serial-term.py` on macOS. Its pty and raw-mo
 there unchanged.
 
 It does not count toward criterion 4, which needs the Mega STE and a real host.
+
+## 2026-12-27: Criteria revision
+
+Criteria 3 and 4 need the Mega STE, a null-modem cable and a host PC. Criterion 3's plumbing is
+in place and works in Hatari, but a non-zero count can't occur there (its USART never sets an
+error bit). Neither the machine nor a host is at hand now, so at the maintainer's request both
+criteria move, word for word, to a new item, `backlog/20261227_mfp_serial_megaste_run.md`,
+together with the step 4 runbook. This item closes on what Hatari shows.
+
+**Criterion 3 removed** (now criterion 1 of the new item): "Overrun and framing errors are counted
+and visible through `TIOCGICOUNT` and `/proc/tty/driver/…`."
+
+**Criterion 4 removed** (now criterion 2 of the new item): "The 64 KB transfer runs on the Mega
+STE at 19200, with RTS/CTS and without; the item records the overrun counts and checksum results
+(passes on recorded numbers, not on a threshold)."
+
+## 2026-12-27: Close-out
+
+Fresh runs on the release kernel and root, all passed:
+
+| Criterion | Run | Result |
+| --- | --- | --- |
+| 1, 64 KB both ways | `tools/serial-test.sh` (Mega STE, 16 MHz, cache on) | host→ST crc32 911d8ac7 on both ends; ST→host crc32 23429f73 on both ends |
+| 2, getty login | `tools/serial-test.sh -L` | `login:`, root, `/root # `, `stty` shows `speed 19200 baud`, `ok-42` |
+| (boot regression) | `tools/hatari-boot.sh` | boots to init, MemTotal 2604 kB, MemFree 1920 kB |
+
+Also passed: the maintainer's own login on macOS through `tools/serial-term.py`, covering `stty`,
+`/proc/tty/driver/atarist_mfp`, the prompt returning after `exit`, and the halt.
+
+**Out of scope, nothing drifted in:**
+- The driver has no baud-mod code: 110/134/150 use 2.2's prescalers so a speeder doesn't misfire,
+  and nothing maps the higher rates.
+- The SCC is not touched.
+- The driver registers no console.
+- Modem control is RTS/CTS plus DTR held on; DCD and DSR read as on.
+- Interrupt priorities are unchanged.
+
+**Tests:** `tools/serial-test.sh` (the transfer, and `-L` for the login). `install-test`,
+`floppy-test`, `shell-test` and `acsi-root-test` cover the loader and init changes made along the
+way.
+
+**Spawn-outs:**
+- `backlog/20261227_mfp_serial_megaste_run.md`: criteria 3 and 4 and the runbook.
+  `backlog/20261227_slip_networking.md` now depends on it.
+- `project/lessons.md` § "Masking an MFP source loses the request being serviced: after
+  unmasking, poll the register": the 43 KB stall.
+- `thoughts/20261227_host_tools_linux_macos.md` (written during the item): the host side of
+  transfer, login and SLIP on Linux and macOS.
+
+**Cost, as recorded above:**
+- Kernel: +24.1 KB for the driver, +16.0 KB for MULTIUSER.
+- BusyBox: +23.7 KB for getty, login and stty.
+- rootinit `MemAvailable`: 1380 → 1336 KB, still above the SLIP item's 1024 KB floor.
+
+**Intervention: minor.**
+- The maintainer added the loader's named config file (LINUX.CFG/INSTALL.CFG) mid-item.
+- The maintainer split off the real-hardware criteria to close this item.
+- No correction to the work was needed.

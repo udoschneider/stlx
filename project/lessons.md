@@ -129,6 +129,18 @@ same split applies to any device whose bytes come faster than the kernel's sched
 The tick itself is 4-6 ms at 16 MHz with interrupts off, so two bytes 1.3 ms apart can still
 lose one; make that a lost key, never a stuck one. (From `completed/20261203_fbcon_st_console.md`.)
 
+### Masking an MFP source loses the request being serviced: after unmasking, poll the register
+
+The MFP clears a request in IPR when the CPU acknowledges it (automatic EOI). A masked request
+that is still pending stays in IPR and fires when IMRA is unmasked again. The one being
+serviced is already gone. So a handler that masks its own source to stop a buffer from
+overflowing, and leaves the device's byte unread, gets no interrupt when the buffer drains and
+the source is unmasked: the byte sits in the USART, and a device that waits for the read before
+sending again (Hatari's RS232, a paced sender) stalls for good. Whoever unmasks has to check
+the status register (RSR's BF) itself and serve the byte, with interrupts off. Found in the
+MFP serial driver when a 64 KB transfer stalled at 43 KB; Hatari's IMR emulation was blamed
+first and was right. (From `completed/20261227_mfp_serial_tty.md`.)
+
 ### Measure a subsystem's size with a driver configured in; dead code elimination drops the rest
 
 With `LD_DEAD_CODE_DATA_ELIMINATION`, enabling fbcon, the fb core and a font without any fbdev

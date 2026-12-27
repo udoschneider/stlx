@@ -7,3 +7,4 @@ date,slug,intervention,commit
 2026-12-04,tos_installer,none,95c94ff
 2026-12-04,distribution_archive,none,4d93f9c
 2026-12-27,loader_cmdline_beyond_basepage,none,c457dd2
+2026-12-27,mfp_serial_tty,minor,9013678

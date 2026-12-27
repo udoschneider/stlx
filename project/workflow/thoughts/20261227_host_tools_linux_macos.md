@@ -105,7 +105,7 @@ host side; that person may sit at a Mac.
 
 - `backlog/20261227_slip_networking.md`: "The host side: slirp, the same on both targets"; its
   criteria 1-3 are what part 2 must serve.
-- `active/20261227_mfp_serial_tty.md`: `tools/serial-xfer.py`, `tools/serial-login.py`, the
+- `completed/20261227_mfp_serial_tty.md`: `tools/serial-xfer.py`, `tools/serial-login.py`, the
   Hatari facts (pty for `--rs232-in`, no RTS to the host, no baud pacing), and the Mega STE
   runbook that is the first manual use of the host side.
 - Vault: `raw/habib256-neost-2026-12.md` (NeoST's built-in user-mode NAT, 10.0.2.x addressing),
