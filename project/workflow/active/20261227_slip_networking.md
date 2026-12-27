@@ -91,7 +91,7 @@ the second is answered by criteria 1 and 5.
       0 % loss.
 - [x] Hatari: `nc` on stlx connects by IP through slirp to a listener on the host and exchanges a
       line in each direction; runs in CI without internet access.
-- [ ] By hand on the maintainer's machine: a name resolves through slirp's DNS and `nc` / `telnet`
+- [x] By hand on the maintainer's machine: a name resolves through slirp's DNS and `nc` / `telnet`
       reaches an internet host by name (towel.blinkenlights.nl is the demo, not the pass
       condition).
 - [x] With NET, INET, SLIP and the MFP tty in the default kernel and `sl0` up, `MemAvailable` in
@@ -308,3 +308,12 @@ On the Mac, from the stlx checkout, with the new release's `disk.img`:
    then type `HEAD / HTTP/1.0`, Return, Return. Pass: a line starting `HTTP/`.
 5. The demo, not the pass condition: `telnet towel.blinkenlights.nl`.
 6. Record here: macOS version, the libslirp version line, and slip-host's last line (Ctrl-C).
+
+## 2026-12-27: Criterion 3 met, the internet by name (maintainer)
+
+The maintainer ran the `stlx-mac-2599aaa` package by hand and reports that
+`nc towel.blinkenlights.nl 23` "works just fine": the name resolved through slirp's DNS and `nc`
+reached the host, which was also the demo. Not recorded: the macOS and libslirp versions and
+slip-host's packet counts.
+
+Only criterion 5, the Mega STE pings, is open.

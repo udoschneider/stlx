@@ -128,3 +128,10 @@ macOS. It belongs in part 1 of this thought.
 The maintainer logged in through it on a Mac. Hatari's RS232 was pointed at `/tmp/stlx-serial`,
 which linked to `/dev/ttys024`. No code changes were needed. The macOS half of the "transfer and
 login" tools is settled. The SLIP/CSLIP end is still open.
+
+## 2026-12-27: The SLIP/CSLIP end exists: tools/slip-host.py
+
+Built in `active/20261227_slip_networking.md`: libslirp loaded through ctypes, with SLIP framing and
+VJ compression in Python, for a pty or a real port. The maintainer reached the internet through it
+from Hatari with the package made for the Mac. That answers part 2 of this thought (user space, CSLIP
+included). A real serial port has not been tried yet.
