@@ -31,10 +31,10 @@
 #   per-process RAM        data + bss + stack: one contiguous power-of-two
 #                          block per running process (binfmt_flat), and the
 #                          order of that block
-#   ext2 paper check       3 x text + 3 x data block + 200 KB against the
+#   ext2 paper check       text + 3 x data block + 200 KB against the
 #                          1440 KB MemAvailable the console item measured:
-#                          whether an ext2 root, where the text is copied
-#                          per process, can run "dmesg | head" at all
+#                          whether an ext2 root, where the text is loaded
+#                          once and shared, can run "dmesg | head" at all
 #                          (project/workflow/completed/20261204_busybox_userland.md)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -163,12 +163,12 @@ if [ -n "$compare" ]; then
   report "$out-novi" "busybox without vi"
   printf '  vi costs %d bytes of text\n' $((text - r_text))
 fi
-# the ext2 paper check: hush, and the two copies "dmesg | head" starts
-need=$((3 * text + 3 * block + 200 * 1024))
+# the ext2 paper check: hush and the two processes "dmesg | head" starts, one text
+need=$((text + 3 * block + 200 * 1024))
 avail=$((1440 * 1024))
 if [ $need -le $avail ]; then
-  printf 'ext2 paper check: 3 x %d text + 3 x %d block + 200 KB = %d KB <= 1440 KB MemAvailable: pass\n' "$text" "$block" $((need / 1024))
+  printf 'ext2 paper check: %d text + 3 x %d block + 200 KB = %d KB <= 1440 KB MemAvailable: pass\n' "$text" "$block" $((need / 1024))
 else
-  printf 'ext2 paper check: 3 x %d text + 3 x %d block + 200 KB = %d KB > 1440 KB MemAvailable: fails on paper\n' "$text" "$block" $((need / 1024))
+  printf 'ext2 paper check: %d text + 3 x %d block + 200 KB = %d KB > 1440 KB MemAvailable: fails on paper\n' "$text" "$block" $((need / 1024))
 fi
 } | tee "$out/report.txt"

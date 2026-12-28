@@ -15,9 +15,9 @@
 #         BusyBox, its links, /init = stlxinit (userland/stlxinit.c), which
 #         /sbin/init also points at, and /etc,
 #         plus DIR/nodes for tools/mkacsi-image.sh -n (device nodes are made
-#         by debugfs, no root privileges needed). Here the kernel copies the
-#         text per process (mm/nommu.c do_mmap_private), which is what the
-#         BusyBox item measured against the other shape. This is the root
+#         by debugfs, no root privileges needed). Here the kernel loads
+#         the text into one block, shared while a process has it mapped
+#         (mm/nommu.c do_mmap); stlxinit keeps it mapped. This is the root
 #         the installer item chose: 5 s faster to boot at 16 MHz than reading
 #         the initrd through TOS, and the root is the partition, as the
 #         initiative says.

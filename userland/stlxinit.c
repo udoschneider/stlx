@@ -3,11 +3,8 @@
  * stlxinit: the init of the ext2 root variant, which puts the BusyBox shell
  * on the ST screen without a resident BusyBox init.
  *
- * On this no-MMU kernel a flat binary's text is copied into RAM once per
- * running process when it comes from ext2 (mm/nommu.c, do_mmap_private), so
- * BusyBox init as PID 1 would keep a third copy of BusyBox's text resident
- * next to the shell and its child. This program does what the inittab of
- * the initramfs variant does, in one small process: mount /proc (hush
+ * This program does what the inittab of the initramfs variant does, in one
+ * small process: mount /proc (hush
  * re-executes itself through /proc/self/exe for pipelines and applets),
  * report the time since boot on /dev/console (the NatFeats log in Hatari,
  * the screen on a real machine), then start /bin/sh on /dev/tty1 as a login
@@ -15,10 +12,16 @@
  * SIGTERM and SIGUSR1, which BusyBox's poweroff, reboot and halt send to
  * PID 1, sync, remount the root read-only and act accordingly.
  *
+ * It also keeps BusyBox's text mapped (hold_text). On an ext2 root the first
+ * process that runs BusyBox loads its text into one contiguous block, 268 KB
+ * out of a free block of 512 KB, and the others share it (mm/nommu.c,
+ * do_mmap). When the last shell exited, the text went with it, no such block
+ * was left, and no shell could start again.
+ *
  * Two more virtual terminals, tty2 and tty3 (Alt+F2, Alt+F3 on the ST
  * keyboard; Alt+F1 returns), each get a shell the first time the console is
- * switched to them, not before: a shell is a copy of BusyBox's text and
- * costs about 300 KB whether anyone looks at it or not. The waiting is done
+ * switched to them, not before: a shell costs its data block and heap
+ * whether anyone looks at it or not. The waiting is done
  * by a child running this same program as "stlxinit -w N" (vfork cannot
  * block before exec), which opens /dev/ttyN and sleeps in VT_WAITACTIVE
  * until that terminal is shown, then exits; this process then starts the
@@ -27,8 +30,8 @@
  * With "getty=ttyS0" on the kernel command line (the kernel hands init a
  * word it does not know as an environment variable) it also runs BusyBox's
  * getty on the modem port at 19200 baud, which hands over to login, and
- * starts it again when the session ends. Off by default: a getty from the
- * ext2 root is one more copy of BusyBox's text, and SLIP needs the port.
+ * starts it again when the session ends. Off by default: SLIP
+ * needs the port.
  *
  * Every line it writes starts with "stlx init:" for tools/shell-test.sh.
  * Built as a bFLT binary with uClibc-ng by tools/userbuild.sh.
@@ -42,6 +45,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/klog.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
@@ -106,6 +110,23 @@ static void report_uptime(void)
 	buf[n] = '\0';
 	buf[strcspn(buf, " \n")] = '\0';
 	say("uptime at init ", buf);
+}
+
+/*
+ * Map BusyBox's text as binfmt_flat does, from the start of the file to its
+ * data (the header's fourth word), and never let go: mm/nommu.c gives every
+ * mapping of it the same memory. Without it the first shell still starts.
+ */
+static void hold_text(void)
+{
+	unsigned long h[4];	/* "bFLT", version, entry, data start */
+	int fd = open("/bin/busybox", O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0 || read(fd, h, sizeof(h)) != sizeof(h) ||
+	    mmap(NULL, h[3], PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0) == MAP_FAILED)
+		say("cannot keep /bin/busybox loaded: ", strerror(errno));
+	if (fd >= 0)
+		close(fd);	/* the mapping keeps the file */
 }
 
 static void shutdown(int sig)
@@ -254,6 +275,7 @@ int main(int argc, char **argv)
 	sigaction(SIGUSR2, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGUSR1, &sa, NULL);
+	hold_text();
 	start(&terms[0], 0);
 	for (i = 1; i < NTERMS - 1; i++)
 		start(&terms[i], 1);

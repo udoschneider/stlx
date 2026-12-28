@@ -6,9 +6,8 @@
 # hush is the only shell BusyBox offers without an MMU (SH_IS_ASH depends on
 # !NOMMU). The applets are the "look around" set plus the editing tools the
 # maintainer asked for (grep, head, tail, more, vi). Every byte of text is
-# paid once per running process on an ext2 root (the kernel copies a flat
-# binary's text per exec, mm/nommu.c do_mmap_private), and once in RAM on
-# the initramfs root, so nothing is here for completeness.
+# in RAM all the time, once for all processes, on either root (on ext2 in
+# one contiguous block), so nothing is here for completeness.
 
 # Build
 CONFIG_STATIC=y
@@ -151,8 +150,8 @@ CONFIG_USE_BB_CRYPT=y
 
 # Networking over SLIP (the slip_networking item): clients only, nothing
 # listens. userland/slipup.c brings sl0 up and holds the line, instead of
-# slattach, ifconfig and route: a resident slattach would be another copy of
-# BusyBox's text. ifconfig is here to look at the interface.
+# slattach, ifconfig and route: a resident slattach would hold a 32 KB data
+# block. ifconfig is here to look at the interface.
 CONFIG_PING=y
 CONFIG_FEATURE_FANCY_PING=y
 CONFIG_NC=y

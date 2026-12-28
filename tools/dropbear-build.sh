@@ -85,7 +85,7 @@ podman run --rm --network none --userns=keep-id -v "$out:/out" -v stlx-xtools:/h
       ram=$(( $(field "BSS End") - $(field "Data Start") + $(field "Stack Size") ))
       echo "$p: $(stat -c %s $p) bytes bFLT, data + bss + stack $ram bytes"
       text=$(field "Data Start")
-      echo "  text $text bytes, copied into one block for each process"
+      echo "  text $text bytes, loaded into one block, which its processes share"
       [ $text -le 131072 ] || { echo "$p needs a 256 KB block for its text" >&2; exit 1; }
       [ $ram -le 32768 ] || { echo "$p needs more than one 32 KB block" >&2; exit 1; }
       install -m 755 $p /out/$p

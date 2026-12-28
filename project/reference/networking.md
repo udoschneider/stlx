@@ -234,8 +234,8 @@ To test the bridge's compression without an ST: `python3 tools/slip-vj-test.py`.
 - **`userland/slipup.c`** does the work of `slattach`, `ifconfig` and `route` in one program: raw
   19200 8N1, the SLIP line discipline, address, peer, MTU, interface up, default route, `lo`.
 - **`userland/sliphold.c`** then stays behind with the port as its fd 0. It is 136 bytes without a C
-  library. BusyBox's `slattach` would have stayed resident instead, with its own copy of BusyBox's
-  text, about 270 KB. `sliphold` must not touch any data, because without the C start-up code the data
+  library. BusyBox's `slattach` would have stayed resident instead, with a 32 KB data block of its
+  own (it would share BusyBox's text). `sliphold` must not touch any data, because without the C start-up code the data
   register `a5` isn't set.
 - **MTU 296** is 256 bytes of data plus 40 of headers, so one packet holds the line for about 155 ms
   and typing stays usable.

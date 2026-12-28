@@ -14,8 +14,8 @@
  * then leaves /bin/sliphold behind with the port as its fd 0, because the
  * line discipline lasts only while the port is open. Killing sliphold takes
  * sl0 down. This does the work of slattach, ifconfig and
- * route in one small program: BusyBox's slattach would stay resident as
- * another copy of BusyBox's text (mm/nommu.c copies it per process).
+ * route in one small program: BusyBox's slattach would stay resident
+ * with a 32 KB data block.
  *
  * Every line starts with "stlx slipup:". Exit status 0 when sl0 is up.
  * Built as a bFLT binary by tools/userbuild.sh.

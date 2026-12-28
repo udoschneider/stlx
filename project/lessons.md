@@ -185,13 +185,18 @@ of it. The real delta was 51 KB once the driver was in. A config-delta measureme
 code path that reaches the subsystem, or it measures the linker. (From
 `completed/20261203_fbcon_st_console.md`.)
 
-### On no-MMU, a flat binary's text is copied per process from ext2 and shared only from the initramfs
+### On no-MMU, a flat binary's text is loaded once from ext2 and shared, but only while a process has it mapped
 
 `binfmt_flat` maps the text with `vm_mmap(file, MAP_PRIVATE)`; `mm/nommu.c`'s `do_mmap_private`
 asks the filesystem for a direct mapping and otherwise allocates a power-of-two block
 (`alloc_pages_exact`, trimmed to the page count) and reads the file into it. ext2 has no
-`mmap_capabilities`, so every running BusyBox process on an ext2 root holds its own 233 KB copy
-of the text, and a pipeline of two applets is three copies; ramfs maps in place, and
+`mmap_capabilities`, so the first BusyBox process loads the text into a block of its own. Later ones
+share it: `do_mmap` looks for a read-only mapping of the same file first (`VM_MAYOVERLAY`), and
+`/proc/<pid>/maps` shows the same address in every process. When the last one ends the text is freed,
+and the next start needs a free 512 KB block for 268 KB, which a machine in use doesn't have: `exit`
+in the only shell left no way back to one until init kept the text mapped. This entry said "copied
+per process" until 2026-12-28, from reading `do_mmap_private` without its caller; compare the
+addresses in `maps`. ramfs maps in place, and
 `init/initramfs.c` truncates every file to its size before writing so the pages are contiguous
 (a file `cp`'d into a ramfs later is not). `flthdr -p` must show no `Load-to-Ram`, which
 elf2flt sets when the text has relocations (`-msep-data -Wl,-move-rodata` keep it clean). In

@@ -7,10 +7,11 @@ Hatari as a 4 MB Mega STE.
 ## The rule that matters most
 
 Without an MMU, memory can't be pieced together from scattered pages. **A program starts only if one
-contiguous power-of-two block holds its data, bss and stack.** From an ext2 root it also needs a
-copy of its text, for every running process.
+contiguous power-of-two block holds its data, bss and stack.** From an ext2 root the first process
+that runs a program also loads its text into one block; every later process shares that copy for as
+long as one of them keeps it mapped.
 
-| Program | data + bss + stack | Block | Text copied from ext2 |
+| Program | data + bss + stack | Block | Text loaded from ext2, once |
 | --- | --- | --- | --- |
 | BusyBox (shell and all applets) | 31,504 bytes | **32 KB** (order 3) | 269 KB |
 | Installer's BusyBox | 29,904 bytes | 32 KB (order 3) | in place, from the initramfs |
@@ -19,7 +20,14 @@ BusyBox sits only **1,264 bytes** under the 32 KB limit. One byte over and every
 block, which is what broke the installer (below). `tools/busybox-build.sh` prints this sum and keeps
 it in `build/busybox/report.txt`: read it after every change to `userland/busybox.frag`.
 
-A pipeline such as `dmesg | head` in a shell means three BusyBox processes at once.
+A pipeline such as `dmesg | head` in a shell means three BusyBox processes at once: three 32 KB
+blocks, one text.
+
+**The text needs the largest block of all**: 268 KB, taken out of a free 512 KB block. At boot there is
+one, later there usually isn't. So `userland/stlxinit.c` keeps BusyBox's text mapped from the start.
+Before it did, `exit` in the only shell freed the text, and no shell could start again. The other side
+of this: `exec PROGRAM` in the shell doesn't free the text either (308 KB available to the program
+instead of 608 KB, Hatari, 2026-12-28).
 
 ## The budget
 
@@ -100,7 +108,8 @@ them, and raising `min_free_kbytes` to 128. **What did:** making each process sm
   Programs therefore can't use pthreads.
 - **A smaller installer.** The kernel holds `INSTALL.CPI` and its unpacked files at the same time, so
   `userland/busybox-install.frag` switches off what an install doesn't need.
-- **Small resident programs.** Anything that stays running costs its whole text. `sliphold` has no C
+- **Small resident programs.** Anything that stays running costs its data block, and its whole text
+  unless something else keeps that loaded. `sliphold` has no C
   library for that reason: 136 bytes.
 - **Text that stays loaded.** A program with a large text may find no block for it later. `ssh-hold`
   keeps the SSH client's 126 KB mapped, and `mm/nommu.c` shares it with every new copy

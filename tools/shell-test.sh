@@ -13,8 +13,8 @@
 #
 # Variants (tools/mkroot.sh): "xip", BusyBox in an initramfs the loader passes
 # as INITRD.CPI, its text mapped in place and shared, the ACSI partition
-# mounted on /root; "ext2", BusyBox on the ACSI partition, its text copied
-# per process, with userland/stlxinit.c as init.
+# mounted on /root; "ext2", BusyBox on the ACSI partition, its text loaded
+# once and shared, with userland/stlxinit.c as init.
 #
 # Runs per variant (each a tools/hatari-ttp-boot.sh run driven by
 # tools/shell-drive.py over the control socket):
@@ -28,7 +28,7 @@
 #      for the stack size), then mkdir/touch/ls, "type shutdown", one shot
 #      of top, Alt+F2 with the shell's fd 0 shown on the second terminal, Alt+F1 back, and
 #      Tab completion of a path and of commands, cursor keys and history,
-#      poweroff. One screenshot per command.
+#      exit and a command in the shell that init starts next, poweroff. One screenshot per command.
 #   B. The same image booted again: cat /root/marker must show the marker.
 #   C. Stock ST 8 MHz (-m st -c 8): the prompt, then cat /proc/uptime around
 #      an echo (one exec: the second cat) and around ls -l / (ls plus one
@@ -152,6 +152,11 @@ keys <Up><Up><Backspace>p; echo hist-"ok"<Enter>
 wait-screen arrow-hellp
 wait-screen hist-ok
 shot a23
+type exit
+sleep 4
+type echo new-"shell"; echo ok-"24"
+wait-screen ok-24
+shot a24
 type poweroff
 EOF
 }

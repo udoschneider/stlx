@@ -1,10 +1,9 @@
 # The installer's BusyBox: userland/busybox.frag plus the applets the install
 # script (tools/mkroot.sh -i) needs, built by tools/busybox-build.sh -f into
 # build/busybox-install. A second build rather than a bigger shell, because
-# on the ext2 root every byte of text is copied once per running process
-# (project/lessons.md, "On no-MMU, a flat binary's text is copied per
-# process") and the installer's applets are used once, from the install
-# initramfs, where the text is mapped in place anyway.
+# on the ext2 root the text stays in RAM all the time (userland/stlxinit.c
+# keeps it mapped) and the installer's applets are used once, from the
+# install initramfs, where the text is mapped in place.
 #
 # mkfs.ext2 (BusyBox 1.36.1 writes filetype and dir_index only, which the
 # kernel's ext2 reads; no resize_inode; -L for the label), tar and gunzip
