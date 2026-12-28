@@ -102,6 +102,9 @@ them, and raising `min_free_kbytes` to 128. **What did:** making each process sm
   `userland/busybox-install.frag` switches off what an install doesn't need.
 - **Small resident programs.** Anything that stays running costs its whole text. `sliphold` has no C
   library for that reason: 136 bytes.
+- **Text that stays loaded.** A program with a large text may find no block for it later. `ssh-hold`
+  keeps the SSH client's 126 KB mapped, and `mm/nommu.c` shares it with every new copy
+  (`project/reference/ssh.md` § "Memory").
 - **The stack** is 16 KB (`-s` of `busybox-build.sh`). An overflow without an MMU corrupts memory
   silently, so shrinking it is the last resort.
 
@@ -121,6 +124,10 @@ them, and raising `min_free_kbytes` to 128. **What did:** making each process sm
   need them to make progress when memory is short.
 - **Out of memory returns an error** instead of hanging (patch 0012). The OOM killer waited for a lock
   that the starting program held. A program that doesn't fit now fails with ENOMEM.
+- **Large blocks get the whole page cache freed** (patch 0021). Without compaction the page allocator
+  stops after one round. This doesn't help when the kernel's own small allocations are in the way.
+- **Smaller page blocks don't help:** with `CONFIG_PAGE_BLOCK_MAX_ORDER=5`, to keep kinds of pages
+  apart, BusyBox no longer started.
 
 ### Where to look first
 

@@ -17,7 +17,7 @@ work, and what to check when it doesn't. The design history and the measurements
                                                   ordinary sockets ── the internet
 ```
 
-- **stlx is a client only.** `ping`, `nc` and `telnet` go out. Nothing listens: no telnetd, no inetd,
+- **stlx is a client only.** `ping`, `nc`, `telnet` and `ssh` (`project/reference/ssh.md`) go out. Nothing listens: no telnetd, no inetd,
   no ptys, no `nc -l`.
 - **The PC side needs no root** and no SLIP support in its kernel. It is one Python program plus
   the libslirp library, the same on Linux and macOS.

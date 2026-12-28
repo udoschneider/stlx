@@ -56,6 +56,9 @@ tools/serial-test.sh       # the modem port (ttyS0): 64 KB each way between a
                            # CRC-32 compared on both ends; -L logs in over it
 tools/slip-test.sh         # networking: sl0 over CSLIP with tools/slip-host.py on
                            # a pty; ping, nc both ways, MemAvailable
+tools/dropbear-build.sh    # the SSH client -> build/dropbear/
+tools/ssh-test.sh          # ssh typed on the ST against this machine's sshd: keys,
+                           # sessions, a wrong host key; the 68000 arithmetic
 tools/install-test.sh      # the installer: install onto a blank LNX partition,
                            # boot the result twice, the interactive path, every
                            # refusal, an XGM chain; one exit code per case
@@ -168,7 +171,7 @@ LINK`. Ctrl-] quits.
 
 ## Networking
 
-IPv4 over CSLIP on the modem port, as a client: `ping`, `nc` and `telnet`.
+IPv4 over CSLIP on the modem port, as a client: `ping`, `nc`, `telnet` and `ssh`.
 On the ST, `slipup` brings up `sl0` (19200 baud, RTS/CTS; `-n` without, `-p`
 plain SLIP), sets the default route and leaves the small `sliphold` behind to
 keep the port open. It can't share the port with `getty=ttyS0`.
@@ -188,6 +191,14 @@ compressed packets, not errors.
 
 The network stack costs every boot about 0.75 MB of the 4 MB, whether it is
 used or not; `MemAvailable` with `sl0` up is about 790 KB.
+
+### SSH
+
+`ssh user@host` works once `sl0` is up; `ssh-keygen` makes an Ed25519 key. It
+is Dropbear's client with its arithmetic rewritten for the 68000: logging in
+and running a command takes 47 s at 16 MHz and 89 s at 8 MHz, in Hatari. The first use asks you to
+type some keys, because an ST has no other source of random numbers. Details,
+limits and the memory it needs: `project/reference/ssh.md`.
 
 ## Installing on a machine
 
@@ -246,11 +257,11 @@ thing twice and checks the file it writes is still there.
 | `BASE` | the kernel commit we build on |
 | `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/console/atarist_con.c` (the console), `drivers/video/fbdev/atarist_fb.c` (its fbdev predecessor, not built), `drivers/input/keyboard/atarist_kbd.c`, `drivers/tty/serial/atarist_mfp.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
-| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`, `sertest.c`, `slipup.c`, `sliphold.c`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
+| `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`, `sertest.c`, `slipup.c`, `sliphold.c`, `ssh.c`), Dropbear's patch and options (`dropbear/`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
 | `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |
 | `docs/` | `boot-handoff.md`: what the loader hands the kernel |
 | `tools/` | fetch, build and boot scripts |
 | `docker/` | the build container and toolchain recipe |
 | `build/` | everything fetched or built; not in git |
-| `project/reference/` | how-to and background: networking, the serial line, memory, building and testing |
+| `project/reference/` | how-to and background: networking, SSH, the serial line, memory, building and testing |
 | `project/workflow/` | the idea pipeline: thoughts, backlog, active, completed |

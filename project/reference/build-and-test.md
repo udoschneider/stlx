@@ -9,7 +9,7 @@ README has the short list of scripts; every script prints its options with `-h` 
 - For the tests: Hatari and Python 3.
 - For disk images and the distribution: `mtools`, `mkdosfs`, `e2fsprogs`, `zip`, `unzip`, `curl`, and
   Hatari's `atari-hd-image` and `hmsa`.
-- For networking tests: `libslirp0`.
+- For networking tests: `libslirp0`; for `tools/ssh-test.sh` also `openssh-server`.
 
 ## Building
 
@@ -32,6 +32,7 @@ tools/fetch-emutos.sh       # the ROM for Hatari, once
 | loader | `tools/ttpbuild.sh` | `build/loader/LINUX.TTP` |
 | C library without threads | `tools/uclibc-build.sh` | `build/uclibc/sysroot` |
 | programs | `tools/userbuild.sh` | `build/userland/` |
+| SSH client | `tools/dropbear-build.sh` | `build/dropbear/` |
 | BusyBox, shell and installer | `tools/busybox-build.sh`, twice | `build/busybox`, `build/busybox-install` |
 | root and installer images | `tools/mkroot.sh` | `ROOT.TGZ`, `INSTALL.CPI` |
 | disk image | `tools/mkacsi-image.sh` | `disk.img` |
@@ -80,6 +81,7 @@ never edit them by hand.
 | 0018 | programs run at IPL 2: no interrupt on every scan line |
 | 0019 | 68000: no fair server, load averages or fast clocks; cheaper 64-bit products |
 | 0020 | `HZ=25`, a tick on every other Timer C interrupt |
+| 0021 | a program that needs a large block gets the whole page cache freed for it |
 
 ## Changing the userland
 
@@ -103,6 +105,7 @@ running at once.
 | `tools/serial-test.sh -L` | login over the serial port | 25 s |
 | `tools/serial-test.sh` | 64 KB each way over the serial port | 45 s |
 | `tools/slip-test.sh` | networking, and the memory floor | 60 s |
+| `tools/ssh-test.sh` | SSH from the keyboard, a wrong host key, the 68000 arithmetic | 5 min |
 | `tools/install-test.sh` | the installer: ten runs, every refusal | 75 s in four parts |
 | `tools/shell-test.sh` | the shell on both roots, at 16 and 8 MHz | 4 min |
 | `tools/acsi-root-test.sh` | the root on an ACSI disk survives a reboot | |
@@ -144,6 +147,7 @@ grep -aH 'nommu: Alloc\|Out of memory\|panic\|allocation failure' build/t-*/*.lo
 | `userland/busybox*.frag`, the C library | shell, install, slip, serial `-L` |
 | `userland/install.sh`, `acsipart.c` | install |
 | `slipup.c`, `sliphold.c`, `tools/slip-host.py` | slip (with `-N example.com` if online) |
+| `userland/ssh.c`, `userland/dropbear/` | ssh, and `tools/dropbear-build.sh -H` |
 | the serial driver | serial, serial `-L`, slip |
 | the loader | hatari-boot, install, floppy |
 | `tools/dist.sh` | floppy |

@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Mon, 28 Dec 2026 10:08:17 +0000
+Subject: [PATCH] nommu: free all the page cache before a program's large block
+ fails
+
+Without compaction, __alloc_pages_slowpath() gives up on an allocation
+above PAGE_ALLOC_COSTLY_ORDER after one round of direct reclaim, whatever
+__GFP_RETRY_MAYFAIL says. On the 4 MB Atari ST that is a program's text:
+an SSH client of 124 KB failed to start next to a shell with 370 KB
+available, much of it page cache spread over the memory. Try up to twelve
+more times; each try reclaims some more. The kernel's own warning is off
+for these allocations, do_mmap_private() reports the failure itself.
+---
+ mm/nommu.c | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/mm/nommu.c b/mm/nommu.c
+index 1aa4de8c0..074c4fde5 100644
+--- a/mm/nommu.c
++++ b/mm/nommu.c
+@@ -918,7 +918,7 @@ static int do_mmap_private(struct vm_area_struct *vma,
+ {
+ 	unsigned long total, point;
+ 	void *base;
+-	int ret, order;
++	int ret, order, tries;
+ 
+ 	/*
+ 	 * Invoke the file's mapping function so that it can keep track of
+@@ -962,8 +962,17 @@ static int do_mmap_private(struct vm_area_struct *vma,
+ 	 * hang this program and everything behind it. RETRY_MAYFAIL reclaims
+ 	 * page cache but never calls the killer; the program gets ENOMEM.
+ 	 */
+-	base = alloc_pages_exact(total << PAGE_SHIFT,
+-				 GFP_KERNEL | __GFP_RETRY_MAYFAIL);
++	base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL |
++				 __GFP_RETRY_MAYFAIL | __GFP_NOWARN);
++	/*
++	 * Without compaction the page allocator gives up on a large block
++	 * after one round of reclaim, with most of the page cache still there.
++	 * Cached pages are all over the memory, so go on until they are gone.
++	 */
++	for (tries = 0; !base && order > PAGE_ALLOC_COSTLY_ORDER && tries < 12;
++	     tries++)
++		base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL |
++					 __GFP_RETRY_MAYFAIL | __GFP_NOWARN);
+ 	if (!base)
+ 		goto enomem;
+ 

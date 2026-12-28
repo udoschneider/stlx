@@ -30,8 +30,8 @@ per line:
   quit                   end the emulation (hatari-shortcut quit)
   sleep SECONDS          wall-clock pause (the machine runs fast-forward)
   mark TEXT              write "shell-drive: TEXT" to the log, with the time
-A step that does not happen within WAIT_S seconds ends the run with exit 1
-and a log line naming the step.
+A step that does not happen within 240 seconds (STLX_DRIVE_WAIT changes that)
+ends the run with exit 1 and a log line naming the step.
 
 Keys are pressed, held and released as a hand does it (tools/fbcon-drive.py
 explains why: Hatari's own keypress releases within 1.3 ms, inside the
@@ -49,7 +49,8 @@ import subprocess
 import sys
 import time
 
-WAIT_S = 240.0		# wall clock; a boot at 8 MHz with the initramfs takes a while
+# wall clock; a boot at 8 MHz with the initramfs takes a while
+WAIT_S = float(os.environ.get("STLX_DRIVE_WAIT", "240"))
 HOLD_S = 0.05
 # ST scancodes (the keyboard is physical positions; the kernel's keymap is
 # the US one), every key sent as a scancode: Hatari maps a bare character

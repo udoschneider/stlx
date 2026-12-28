@@ -32,10 +32,13 @@
 #         userland/install.sh as /init, the device nodes for two ACSI
 #         targets with all 15 partitions each, and the mount points. The
 #         loader hands it over as initrd=INSTALL.CPI, no root=.
+# The ext2 root also has the SSH client (project/reference/ssh.md), and never
+# a random seed: a seed in an image would be the same on every machine.
 # Every shape carries the same /etc/profile; the ext2 root also /etc/passwd
 # and /etc/group (root without a password, for login on ttyS0). Device
 # nodes: console (5,1), tty0 (4,0), tty1-3, ttyS0 (4,64, the modem port),
-# null (1,3), zero (1,5), acsi0 (28,0) and its partitions acsi0p1..acsi0p8
+# null (1,3), zero (1,5), random (1,8), urandom (1,9), tty (5,0, where ssh
+# asks its questions), acsi0 (28,0) and its partitions acsi0p1..acsi0p8
 # (28,1..8: major 28, the old ACSI major, as drivers/block/atari_acsi.c
 # registers it; minor = target * 16 + partition).
 #
@@ -81,6 +84,9 @@ nodes='/dev/console c 5 1
 /dev/ttyS0 c 4 64
 /dev/null c 1 3
 /dev/zero c 1 5
+/dev/random c 1 8
+/dev/urandom c 1 9
+/dev/tty c 5 0
 /dev/acsi0 b 28 0'
 for p in 1 2 3 4 5 6 7 8; do nodes="$nodes
 /dev/acsi0p$p b 28 $p"; done
@@ -115,6 +121,19 @@ stage_ext2() { # DIR/root and DIR/nodes
       cp "$here/build/userland/$p" "$r/bin/$p" && chmod 755 "$r/bin/$p"
     fi
   done
+  # the SSH client: userland/ssh.c in front of Dropbear's programs. A release
+  # (-t) must have it; the other tests' roots do without
+  if [ -f "$here/build/dropbear/built" ] && [ -f "$here/build/userland/ssh" ]; then
+    mkdir -p "$r/usr/libexec" "$r/usr/share/doc/dropbear"
+    cp "$here/build/userland/ssh" "$r/bin/ssh" && chmod 755 "$r/bin/ssh"
+    ln -s ssh "$r/bin/ssh-keygen"
+    for p in dbclient dropbearkey; do
+      cp "$here/build/dropbear/$p" "$r/usr/libexec/$p" && chmod 755 "$r/usr/libexec/$p"
+    done
+    cp "$here/build/dropbear/LICENSE" "$r/usr/share/doc/dropbear/LICENSE"
+  elif [ "$mode" = tar ]; then
+    echo "missing build/dropbear or build/userland/ssh (tools/dropbear-build.sh, tools/userbuild.sh)" >&2; exit 2
+  fi
   echo 'nameserver 10.0.2.3' > "$r/etc/resolv.conf"
   # /sbin/init is the kernel's first choice when the command line names no
   # init=: point it at stlxinit, not at BusyBox, whose init without an

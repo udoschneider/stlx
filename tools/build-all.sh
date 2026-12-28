@@ -7,7 +7,8 @@
 # Runs, in order, and stops at the first failure (exit status 1, the failing
 # step named): tools/fetch-kernel.sh (the base at BASE plus kernel/patches),
 # tools/kbuild.sh (the kernel), tools/ttpbuild.sh (LINUX.TTP),
-# tools/uclibc-build.sh (the C library), tools/userbuild.sh (stlxinit, acsipart and the rest), tools/busybox-build.sh
+# tools/uclibc-build.sh (the C library), tools/userbuild.sh (stlxinit, acsipart and the rest),
+# tools/dropbear-build.sh (the SSH client), tools/busybox-build.sh
 # twice (the shell's BusyBox and the installer's, userland/busybox-install.frag),
 # tools/mkroot.sh -t (the ext2 root and ROOT.TGZ), tools/mkroot.sh -i
 # (INSTALL.CPI), README.TXT, and tools/mkacsi-image.sh for disk.img. Nothing
@@ -67,6 +68,7 @@ step "kernel" "$here/tools/kbuild.sh"
 step "loader" "$here/tools/ttpbuild.sh"
 step "the C library without threads" "$here/tools/uclibc-build.sh"
 step "user space" "$here/tools/userbuild.sh"
+step "the SSH client" "$here/tools/dropbear-build.sh"
 step "BusyBox for the shell" "$here/tools/busybox-build.sh"
 step "BusyBox for the installer" "$here/tools/busybox-build.sh" -f "$here/userland/busybox-install.frag" -o "$here/build/busybox-install"
 step "the ext2 root and ROOT.TGZ" "$here/tools/mkroot.sh" -t "$here/build/release-root"
@@ -180,6 +182,18 @@ G. Networking over the modem port
    RTS/CTS). Then ping 10.0.2.2 reaches the PC, and nc and telnet reach
    the internet by name through it. Not together with getty=ttyS0: the
    two need the same port.
+
+H. SSH
+   With the network up (section G), type
+
+        ssh user@host
+
+   The first time it asks you to type some keys: the ST has no other source
+   of random numbers. Logging in then takes about 45 s at 16 MHz and
+   90 s at 8 MHz. "ssh-keygen" makes a key and prints the line for the other
+   machine's authorized_keys file. The host must offer Ed25519 (OpenSSH
+   does). The program is Dropbear's client; its licence is in
+   /usr/share/doc/dropbear.
 
 If the TOS partition does not mount, it is probably smaller than 8 MB.
 Sources, build scripts and the design record: the stlx repository.
