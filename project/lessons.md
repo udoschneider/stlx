@@ -169,6 +169,16 @@ failed under fragmentation, on and off, which looks like a flaky test. Reorderin
 Read the "Normal/DMA: n*4kB ..." line of the failure report before trying cures. (From
 `completed/20261227_slip_networking.md`.)
 
+### When a contiguous allocation fails, print the page map before trying cures
+
+`ssh` found no 128 KB after init had loaded BusyBox's text a moment earlier than before. Writing dirty
+pages out, retrying and dropping the slab caches were each a plausible cure and did nothing. One
+character per page at the moment of failure (free, slab, page cache, other) showed 236 KB free in a row,
+across a 128 KB boundary: the buddy allocator's alignment was the limit, not the memory (patch 0022). And
+a test that passes once proves little here: the change that caused this had passed `ssh-test.sh`
+once, and then failed five boots of five. Compare old and new over several boots. (From
+`completed/20261228_kernel_without_networking.md`, 2026-12-28.)
+
 ### Generic kernel code still has odd-address accesses; the first use of a driver on a 68000 is the test
 
 `slhc.c` (CSLIP) stores a checksum through a `__sum16 *` at whatever address the bytes before it
@@ -193,8 +203,8 @@ asks the filesystem for a direct mapping and otherwise allocates a power-of-two 
 `mmap_capabilities`, so the first BusyBox process loads the text into a block of its own. Later ones
 share it: `do_mmap` looks for a read-only mapping of the same file first (`VM_MAYOVERLAY`), and
 `/proc/<pid>/maps` shows the same address in every process. When the last one ends the text is freed,
-and the next start needs a free 512 KB block for 268 KB, which a machine in use doesn't have: `exit`
-in the only shell left no way back to one until init kept the text mapped. This entry said "copied
+and the next start needed a free 512 KB block for 268 KB (until patch 0022), which a machine in use doesn't
+have: `exit` in the only shell left no way back to one until init kept the text mapped. This entry said "copied
 per process" until 2026-12-28, from reading `do_mmap_private` without its caller; compare the
 addresses in `maps`. ramfs maps in place, and
 `init/initramfs.c` truncates every file to its size before writing so the pages are contiguous

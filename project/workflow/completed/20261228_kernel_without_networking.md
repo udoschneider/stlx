@@ -11,6 +11,7 @@ band: v1.0
 | Thought | 2026-12-28 |
 | Backlog | 2026-12-28 |
 | Active  | 2026-12-28 |
+| Completed | 2026-12-28 |
 
 ## 2026-12-28: Initial thought
 
@@ -123,6 +124,34 @@ stance was run. The criteria below were written from the scope the maintainer ap
 - A menu in the loader: `thoughts/20261227_loader_tui.md`.
 - Porting a program that needs the room, and `loadinit`.
 - Machines with 2 MB.
+
+## 2026-12-28: What the tests found
+
+The first full round failed in `tools/ssh-test.sh`: no block for ssh's 124 KB of text. Counted over boots
+up to the first ssh after ssh-keygen: 15 of 15 worked with the init before `4ecaadd` (which holds BusyBox's
+text, for the `exit` bug), 0 of 5 with it. A page map at the failure showed 236 KB free in a row across a
+128 KB boundary. Kernel patch 0022 takes such a row; 5 of 5 then worked, and again 5 of 5 with the final
+build. Tried and dropped: loading the text later in init, writing dirty pages out and retrying in `ssh`,
+`drop_slab()` in the kernel.
+
+## 2026-12-28: Close-out
+
+Commits `8cb25fa` (patch 0022) and `b2d30c9`. All runs in Hatari; no run on a real machine.
+
+- Both kernels and all files in the zip, the floppy set and `disk.img`: **verified**, the build of
+  `b2d30c9`, four disks, `tools/floppy-test.sh` found every file identical.
+- Each loader with an empty parameter line boots its own kernel: **verified**, `tools/release-test.sh`.
+- At least 1,100 KB and a free 1 MB block: **verified**, 1172 KB and one block; with `-f 2000` the test
+  fails with exit status 4, as it should.
+- The installer on `VMLINUX.BIN` corrects both files: **verified**, `tools/install-test.sh`, run `folder`,
+  compared byte for byte.
+- The messages, and networking on the other kernel: **verified**, `release-test.sh`; `slip-test.sh` with
+  788 KB; `ssh-test.sh` twice in a row.
+
+Out of scope stayed out. Intervention: none. Spawned: a note in
+`backlog/20261227_mfp_serial_megaste_run.md` that its pings need `NETLINUX.TTP`; a lesson on page maps.
+With patch 0022 init may no longer need to hold BusyBox's text, which would give `exec PROGRAM` about
+300 KB back; not tested.
 
 ## References
 

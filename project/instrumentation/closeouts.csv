@@ -9,3 +9,4 @@ date,slug,intervention,commit
 2026-12-27,loader_cmdline_beyond_basepage,none,c457dd2
 2026-12-27,mfp_serial_tty,minor,9013678
 2026-12-27,slip_networking,major,2599aaa
+2026-12-28,kernel_without_networking,none,b2d30c9
