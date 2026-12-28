@@ -11,6 +11,7 @@ band: later
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
 | Active  | 2026-12-28 |
+| Completed | 2026-12-28 |
 
 ## 2026-12-03: Initial thought
 
@@ -77,3 +78,29 @@ Linux has no base-and-bounds framework that could use the logic even if it exist
 ## 2026-12-28: Activated
 
 Acceptance criteria and out-of-scope list confirmed by the maintainer, unchanged.
+
+## 2026-12-28: Close-out
+
+**Verdict: absent.** The write-up is `project/reference/mega-st-mmu.md`.
+
+Acceptance criteria:
+
+- **Finding per artifact class, with citations:** verified. The table "Evidence by class" covers all four
+  classes and adds the board schematics, which carry the verdict: the chip has no function-code inputs.
+- **Part numbers compared:** verified. C025912 in the 520ST, 1040STFM and Mega ST 2/4; C300589-001 in the
+  STE; C301705-001 in the Mega STE. All from Atari service manuals.
+- **Vault page updated with a verdict:** verified. `Atari ST Unix (Mega ST MMU)` says absent, with the
+  evidence.
+- **If present, registers documented:** doesn't apply, the logic is absent.
+
+Out of scope, both held: no Linux use was explored, and the STE and Mega STE were looked at only for the
+part comparison and because the recovered schematics are of the STE's chip.
+
+Not reached: the AtariAge and atari-forum threads (automated access refused), Suska's VHDL source, and a
+die-level view of the C025912. None can change the verdict, since the pins rule the function out.
+
+Spawn-outs: none.
+
+## 2026-12-28: Implementation notes
+
+Intervention level: none. No tests: research only, no code changed.

@@ -10,3 +10,4 @@ date,slug,intervention,commit
 2026-12-27,mfp_serial_tty,minor,9013678
 2026-12-27,slip_networking,major,2599aaa
 2026-12-28,kernel_without_networking,none,b2d30c9
+2026-12-28,mega_st_mmu_relocation_research,none,7b5f67f
