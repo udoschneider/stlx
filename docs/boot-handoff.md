@@ -1,7 +1,7 @@
 # Boot handoff: loader to kernel
 
 How a loader hands the Atari ST no-MMU kernel the machine. The TOS-side
-`LINUX.TTP` (`loader/`) implements the loader side; `arch/m68k/68000/head.S`
+`LINUX.TTP`, or `NETLINUX.TTP` for the kernel with networking (`loader/`), implements the loader side; `arch/m68k/68000/head.S`
 and `arch/m68k/68000/atarist/config.c` in the kernel patches implement the
 kernel side. This replaces nothing from the MMU Atari kernel: there is no
 `bootinfo` chain, and the no-MMU `setup_no.c` conventions apply (`_ramend`,
@@ -59,7 +59,7 @@ What the kernel does with it (`config_BSP`, before any memory is allocated):
   `COMMAND_LINE_SIZE`, 256 bytes), and it **replaces** `CONFIG_BOOTPARAM_STRING`,
   which is the fallback when no handoff is present, and also when the handoff's
   line is empty. The loader passes the typed line, or the joined lines of
-  `LINUX.CFG` when nothing was typed (of the named file when the typed line
+  `LINUX.CFG` (`NETLINUX.CFG`) when nothing was typed (of the named file when the typed line
   is one word without `=`, such as `INSTALL.CFG`), and appends one word of its own,
   `stlxdir=/FOLDER`: the directory it was started from in Unix form without
   the drive (`/` for the root directory). The kernel does not know the word

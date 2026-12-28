@@ -1,8 +1,9 @@
 #!/bin/bash
-# Build LINUX.TTP, the TOS-side kernel loader (loader/), in the stlx-build
-# container.
+# Build the TOS-side kernel loader (loader/) in the stlx-build container, once
+# as LINUX.TTP and once as NETLINUX.TTP, which differ in the names of the config
+# file and the kernel they take by default.
 #
-# Usage: tools/ttpbuild.sh                 -> build/loader/LINUX.TTP
+# Usage: tools/ttpbuild.sh                 -> build/loader/LINUX.TTP and NETLINUX.TTP
 #   TTP_OUT=dir   output directory (default build/loader)
 #
 # No TOS toolchain is installed, so the uClinux gcc builds it: -mpcrel makes
@@ -33,14 +34,18 @@ podman run --rm --userns=keep-id \
     # -Wno-array-bounds: the TOS system variables live at fixed low addresses
     CF="-m68000 -mpcrel -Os -ffreestanding -fno-builtin -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns -Wall -Wextra -Wno-array-bounds"
     ${CROSS}gcc $CF -c /loader/start.S -o start.o
-    ${CROSS}gcc $CF -c /loader/linux.c -o linux.o
+    build() { # name, define
+    ${CROSS}gcc $CF $2 -c /loader/linux.c -o linux.o
     # ld, not the gcc driver: the uClinux driver links through elf2flt
     ${CROSS}ld.real -T /loader/ttp.ld -q --no-warn-rwx-segments -o linux.elf start.o linux.o "$(${CROSS}gcc $CF -print-libgcc-file-name)"
     if ${CROSS}readelf -r linux.elf | grep -q "R_68K_32\b"; then
-      echo "LINUX.TTP would need relocations:" >&2
+      echo "$1 would need relocations:" >&2
       ${CROSS}readelf -r linux.elf | grep "R_68K_32\b" >&2
       exit 1
     fi
-    python3 -I /tools/mkprg.py linux.elf LINUX.TTP
+    python3 -I /tools/mkprg.py linux.elf "$1"
     ${CROSS}size linux.elf
+    }
+    build NETLINUX.TTP -DNET
+    build LINUX.TTP ""
   '

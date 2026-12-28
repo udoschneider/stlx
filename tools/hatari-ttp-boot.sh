@@ -212,9 +212,9 @@ if [ -n "$driver" ]; then
   [ "$driver_status" -eq 0 ] || echo "driver $driver exited $driver_status" >&2
 fi
 
-grep -E "^LINUX\.TTP:" "$log"
+grep -E "^(NET)?LINUX\.TTP:" "$log"
 if [ -n "$screen_only" ]; then
-  if ! grep -q "^LINUX\.TTP: RAM " "$log"; then
+  if ! grep -Eq "^(NET)?LINUX\.TTP: RAM " "$log"; then
     echo "the loader did not reach the jump (hatari exit $status); log tail:" >&2
     grep -v "^WARN : Bus Error reading" "$log" | tail -n 20 >&2
     exit 5
@@ -237,7 +237,7 @@ fi
 
 if grep -q "Linux version" "$log"; then
   grep -E "Linux version|atarist:|Kernel command line|stlx init:|stlx rootinit:|stlx install:|Memory:|Kernel panic|MemTotal|MemFree|initrd|Unpacking|acsi|AHDI|VFS:|EXT2-fs|FAT-fs|rdinit" "$log" |
-    grep -v "^LINUX\.TTP:"
+    grep -Ev "^(NET)?LINUX\.TTP:"
   if grep -q "Kernel panic" "$log"; then
     echo "kernel panicked; log tail:" >&2
     grep -v "^WARN : Bus Error reading" "$log" | tail -n 40 >&2
@@ -259,7 +259,7 @@ if grep -q "Linux version" "$log"; then
   fi
   exit 0
 fi
-if grep -q "^LINUX\.TTP: " "$log" && ! grep -q "^LINUX\.TTP: RAM " "$log"; then
+if grep -Eq "^(NET)?LINUX\.TTP: " "$log" && ! grep -Eq "^(NET)?LINUX\.TTP: RAM " "$log"; then
   echo "the loader stopped before the jump (hatari exit $status)" >&2
   exit 5
 fi

@@ -12,7 +12,7 @@
 #   -d WORK     work directory (default build/floppy-test): the hard disk
 #               folder hd/, the scenario, hatari.log, the last screen
 #   -m          boot from the .msa images instead of the .st ones
-#   -n VBLS     frame budget (default 30000; a two-disk set takes about 7500
+#   -n VBLS     frame budget (default 60000; a two-disk set takes about 7500
 #               at 16 MHz, the budget only ends a run that hangs)
 #
 # Exit status: 0 every file identical; 1 setup (no set, no release, no
@@ -35,7 +35,7 @@ fdir=
 rel=$here/build/release
 work=$here/build/floppy-test
 ext=st
-vbls=30000
+vbls=60000
 while getopts "f:r:d:mn:h" opt; do
   case $opt in
     f) fdir=$OPTARG ;; r) rel=$OPTARG ;; d) work=$OPTARG ;; m) ext=msa ;; n) vbls=$OPTARG ;;
@@ -50,7 +50,7 @@ if [ -z "$fdir" ]; then
 fi
 fdir=$(cd "$fdir" && pwd) || exit 1
 [ -f "$fdir/disk1.$ext" ] && [ -f "$fdir/VERSION.TXT" ] || { echo "floppy-test: no disk1.$ext or VERSION.TXT in $fdir (tools/dist.sh)" >&2; exit 1; }
-for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG; do
+for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG NETLINUX.TTP NETLINUX.BIN NETLINUX.CFG; do
   [ -f "$rel/$f" ] || { echo "floppy-test: no $rel/$f" >&2; exit 1; }
 done
 disks=$(ls "$fdir"/disk[0-9]*.$ext | wc -l)
@@ -115,7 +115,7 @@ if [ $driver_status -ne 0 ] || ! grep -q "^shell-drive: quit" "$log"; then
 fi
 
 code=0
-for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG VERSION.TXT; do
+for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG NETLINUX.TTP NETLINUX.BIN NETLINUX.CFG VERSION.TXT; do
   want=$rel/$f; [ "$f" = VERSION.TXT ] && want=$fdir/VERSION.TXT
   if [ ! -f "$work/hd/STLX/$f" ]; then echo "   $f: missing"; code=3
   elif ! cmp -s "$work/hd/STLX/$f" "$want"; then echo "   $f: differs"; code=3

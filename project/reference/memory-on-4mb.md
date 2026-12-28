@@ -7,7 +7,8 @@ Hatari as a 4 MB Mega STE.
 ## The rule that matters most
 
 Without an MMU, memory can't be pieced together from scattered pages. **A program starts only if one
-contiguous power-of-two block holds its data, bss and stack.** From an ext2 root the first process
+contiguous block holds its data, bss and stack.** It is a power-of-two block, or since patch 0022 any row
+of free pages that is long enough. From an ext2 root the first process
 that runs a program also loads its text into one block; every later process shares that copy for as
 long as one of them keeps it mapped.
 
@@ -23,13 +24,29 @@ it in `build/busybox/report.txt`: read it after every change to `userland/busybo
 A pipeline such as `dmesg | head` in a shell means three BusyBox processes at once: three 32 KB
 blocks, one text.
 
-**The text needs the largest block of all**: 268 KB, taken out of a free 512 KB block. At boot there is
-one, later there usually isn't. So `userland/stlxinit.c` keeps BusyBox's text mapped from the start.
-Before it did, `exit` in the only shell freed the text, and no shell could start again. The other side
+**The text needs the longest row of free pages**: 268 KB. Since patch 0022 any row that is long enough
+will do; before, it had to be an aligned block, 512 KB for BusyBox. A machine in use may have neither, so
+`userland/stlxinit.c` keeps BusyBox's text mapped from the start. Before it did, `exit` in the only shell freed the text, and no shell could start again. The other side
 of this: `exec PROGRAM` in the shell doesn't free the text either (308 KB available to the program
 instead of 608 KB, Hatari, 2026-12-28).
 
+## Two kernels
+
+Both are in every release and start the same installed system. `tools/release-test.sh` measures them with
+`free` at the prompt, at 8 MHz, right after the boot (2026-12-28):
+
+| | `LINUX.TTP`, no networking | `NETLINUX.TTP` |
+| --- | --- | --- |
+| Kernel | 1,430,628 bytes | 2,115,780 bytes |
+| Available at the prompt | **1172 KB** | 412 KB |
+| Free block of 1 MB | yes | no |
+
+**The floor for the small one is 1,100 KB and one free 1 MB block**; the test fails with exit status 4
+below it. A program that needs more than the networking kernel has belongs on `LINUX.TTP`.
+
 ## The budget
+
+These are for the kernel with networking.
 
 | State (rootinit's report) | `MemAvailable` |
 | --- | --- |
@@ -133,6 +150,9 @@ them, and raising `min_free_kbytes` to 128. **What did:** making each process sm
   need them to make progress when memory is short.
 - **Out of memory returns an error** instead of hanging (patch 0012). The OOM killer waited for a lock
   that the starting program held. A program that doesn't fit now fails with ENOMEM.
+- **A row of free pages is enough** (patch 0022), when no aligned power-of-two block is free. `ssh` failed
+  to load 124 KB with 236 KB free in a row across a 128 KB boundary. Reading `/proc/buddyinfo` you
+  therefore see less than a program can get.
 - **Large blocks get the whole page cache freed** (patch 0021). Without compaction the page allocator
   stops after one round. This doesn't help when the kernel's own small allocations are in the way.
 - **Smaller page blocks don't help:** with `CONFIG_PAGE_BLOCK_MAX_ORDER=5`, to keep kinds of pages
@@ -150,8 +170,9 @@ The networking item first did this in the opposite order and wrongly concluded t
 
 ## Checklist for a new kernel feature or applet
 
-- [ ] `vmlinux.bin` before and after.
+- [ ] `vmlinux.bin` before and after, for both kernels.
 - [ ] `MemAvailable` before and after, with `tools/slip-test.sh`; at least 700 KB.
+- [ ] `tools/release-test.sh` passes: at least 1,100 KB on the small kernel.
 - [ ] `build/busybox/report.txt` still says one 32 KB block (order 3).
 - [ ] `tools/shell-test.sh` passes on both roots.
 - [ ] `tools/install-test.sh` passes: the installer is the tightest boot.

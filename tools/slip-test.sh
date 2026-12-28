@@ -7,7 +7,7 @@
 #   -d DIR    work directory (default build/slip-test)
 #   -m MACH   Hatari machine (default megaste), -c CLOCK (16), -r RAM MB (4)
 #   -o OPTS   loader options (default "cpu=16 cache=on")
-#   -k FILE   kernel (default build/kbuild-st/vmlinux.bin)
+#   -k FILE   kernel (default build/kbuild-net/vmlinux.bin)
 #   -f KB     the floor for MemAvailable (default 700)
 #   -N HOST   also resolve HOST through slirp's name server and ask its port 80
 #             for a page: needs internet access, so it is off by default
@@ -30,7 +30,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir=$here/build/slip-test machine=megaste clock=16 ram=4 opts="cpu=16 cache=on" floor=700 name=
-kernel=$here/build/kbuild-st/vmlinux.bin
+kernel=$here/build/kbuild-net/vmlinux.bin
 while getopts "d:m:c:r:o:k:f:N:h" opt; do
   case $opt in
     d) dir=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;; r) ram=$OPTARG ;;

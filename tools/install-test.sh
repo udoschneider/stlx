@@ -40,13 +40,13 @@
 #               installer's table agrees with the kernel's (acsipart's check,
 #               else it refuses) and lists p3 RAW and p4 LNX; the root is
 #               installed onto acsi0p4 in the chain and booted from there
-#   folder      the files in a folder STLX with LINUX.CFG (root= pointing at
-#               a wrong partition on purpose), INSTALL.CFG and no ROOT.TGZ
+#   folder      the files in a folder STLX with LINUX.CFG and NETLINUX.CFG
+#               (root= pointing at a wrong partition on purpose), INSTALL.CFG and no ROOT.TGZ
 #               in the root directory: the loader is started with the one
 #               parameter INSTALL.CFG, whose kernel line carries
 #               install=acsi0p2,force,cfg; the installer finds ROOT.TGZ
 #               through the folder the loader names, puts the partition it
-#               wrote into LINUX.CFG's root= line and leaves every other
+#               wrote into both files' root= lines and leaves every other
 #               byte of the TOS partition's files alone (checked with mtools
 #               on the host); then the image boots with an empty parameter
 #               line, through LINUX.CFG, to the prompt
@@ -359,8 +359,7 @@ fi
 # ---- folder: everything in \STLX, installed through INSTALL.CFG, LINUX.CFG corrected, booted by it ----
 write_cfg_fixture() { # FILE: the shipped shape, root= on a wrong partition so the installer must fix it
   sed 's/$/\r/' > "$1" <<'CFG'
-# LINUX.CFG test fixture: the shape tools/build-all.sh ships
-kernel=VMLINUX.BIN
+# test fixture: the shape tools/build-all.sh ships, no kernel= in it
 # cpu=16 cache=on
 --
 # the installer corrects the partition on the next line (not on this one: root=/dev/acsi0p7)
@@ -387,8 +386,10 @@ if want folder && [ $code -eq 0 ]; then
   rm -rf "$dir/fboot" && mkdir -p "$dir/fboot/STLX" || exit 1
   cp "$dir/boot/LINUX.TTP" "$dir/boot/VMLINUX.BIN" "$dir/boot/INSTALL.CPI" "$dir/boot/ROOT.TGZ" "$dir/fboot/STLX/" || exit 1
   write_cfg_fixture "$dir/fboot/STLX/LINUX.CFG"
+  { cat "$dir/fboot/STLX/LINUX.CFG"; printf '# the second file\r\n'; } > "$dir/fboot/STLX/NETLINUX.CFG"
   write_install_cfg "$dir/fboot/STLX/INSTALL.CFG"
   sed -e 's|^root=/dev/acsi0p9|root=/dev/acsi0p2|' "$dir/fboot/STLX/LINUX.CFG" > "$dir/folder-cfg.want"
+  sed -e 's|^root=/dev/acsi0p9|root=/dev/acsi0p2|' "$dir/fboot/STLX/NETLINUX.CFG" > "$dir/folder-netcfg.want"
   printf '#Z 01 C:\\STLX\\LINUX.TTP@\r\n' > "$dir/fboot/EMUDESK.INF"
   blank_image "$fimg" "$dir/fboot" || exit 1
   ok=
@@ -397,10 +398,12 @@ if want folder && [ $code -eq 0 ]; then
      grep -q "^LINUX.TTP: INSTALL.CFG: kernel=VMLINUX.BIN" "$dir/folder.log" &&
      grep -q "stlx install: LINUX.TTP was started from /STLX" "$dir/folder.log" &&
      grep -q "stlx install: source: acsi0p1 /STLX/ROOT.TGZ" "$dir/folder.log" &&
-     grep -q "stlx install: LINUX.CFG written" "$dir/folder.log"; then
+     grep -q "stlx install: LINUX.CFG written" "$dir/folder.log" &&
+     grep -q "stlx install: NETLINUX.CFG written" "$dir/folder.log"; then
     # the TOS partition starts at sector 1; its files as the host reads them
     MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" ::/STLX/LINUX.CFG > "$dir/folder-cfg.got" 2>/dev/null
     same=1
+    MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" ::/STLX/NETLINUX.CFG 2>/dev/null | cmp -s - "$dir/folder-netcfg.want" || same=
     MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" ::/STLX/INSTALL.CFG 2>/dev/null | cmp -s - "$dir/fboot/STLX/INSTALL.CFG" || same=
     for f in LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ; do
       MTOOLS_NO_VFAT=1 mtype -i "$fimg@@512" "::/STLX/$f" 2>/dev/null | cmp -s - "$dir/boot/$f" || same=
@@ -418,7 +421,7 @@ if want folder && [ $code -eq 0 ]; then
     fi
   fi
   if [ -n "$ok" ]; then
-    verdict folder "passed (installed via INSTALL.CFG, ROOT.TGZ found in \\STLX via stlxdir, LINUX.CFG corrected byte-exact, booted through it)"
+    verdict folder "passed (installed via INSTALL.CFG, ROOT.TGZ found in \\STLX via stlxdir, LINUX.CFG and NETLINUX.CFG corrected byte-exact, booted through it)"
   else
     verdict folder "FAILED (see $dir/folder.log, $dir/folder-boot.log)"; code=11
   fi

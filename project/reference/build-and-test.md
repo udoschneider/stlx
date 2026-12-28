@@ -28,8 +28,9 @@ tools/fetch-emutos.sh       # the ROM for Hatari, once
 | Step | Script | Result |
 | --- | --- | --- |
 | kernel source | `tools/fetch-kernel.sh` | `build/linux`, branch `atarist` |
-| kernel | `tools/kbuild.sh` | `build/kbuild-st/vmlinux.bin` |
-| loader | `tools/ttpbuild.sh` | `build/loader/LINUX.TTP` |
+| kernel without networking, `VMLINUX.BIN` | `tools/kbuild.sh` | `build/kbuild-st/vmlinux.bin` |
+| kernel with networking, `NETLINUX.BIN` | `tools/kbuild.sh -n` | `build/kbuild-net/vmlinux.bin` |
+| loaders | `tools/ttpbuild.sh` | `build/loader/LINUX.TTP`, `NETLINUX.TTP` |
 | C library without threads | `tools/uclibc-build.sh` | `build/uclibc/sysroot` |
 | programs | `tools/userbuild.sh` | `build/userland/` |
 | SSH client | `tools/dropbear-build.sh` | `build/dropbear/` |
@@ -56,7 +57,8 @@ The kernel is the commit in `BASE` plus the patches in `kernel/patches/`. The pa
 never edit them by hand.
 
 1. Edit in `build/linux`, on the branch `atarist`.
-2. Build with `tools/kbuild.sh`. `KBUILD_OUT`, if set, must be an **absolute** path.
+2. Build **both** kernels: `tools/kbuild.sh` and `tools/kbuild.sh -n`. They share `atarist_defconfig`, which
+   has networking; the first switches `CONFIG_NET` off and nothing else. `KBUILD_OUT`, if set, must be an **absolute** path.
 3. Test.
 4. Commit in `build/linux`, one topic per commit. The commit message becomes the patch's description.
 5. Run `tools/export-patches.sh`, then commit `kernel/patches/` in this repository.
@@ -82,6 +84,7 @@ never edit them by hand.
 | 0019 | 68000: no fair server, load averages or fast clocks; cheaper 64-bit products |
 | 0020 | `HZ=25`, a tick on every other Timer C interrupt |
 | 0021 | a program that needs a large block gets the whole page cache freed for it |
+| 0022 | a program's memory can be any free pages in a row, not only an aligned block |
 
 ## Changing the userland
 
@@ -105,6 +108,7 @@ running at once.
 | `tools/hatari-boot.sh` | the kernel boots, without the loader | 1 s |
 | `tools/slip-vj-test.py` | the bridge's header compression, without an ST | 1 s |
 | `tools/floppy-test.sh` | the floppy set unpacks byte for byte | 20 s |
+| `tools/release-test.sh` | both loaders boot the release's disk image; the small kernel's memory floor | 30 s |
 | `tools/serial-test.sh -L` | login over the serial port | 25 s |
 | `tools/serial-test.sh` | 64 KB each way over the serial port | 45 s |
 | `tools/slip-test.sh` | networking, and the memory floor | 60 s |
@@ -113,6 +117,12 @@ running at once.
 | `tools/shell-test.sh` | the shell on both roots, at 16 and 8 MHz | 4 min |
 | `tools/acsi-root-test.sh` | the root on an ACSI disk survives a reboot | |
 | `tools/fbcon-test.sh` | the screen and the keyboard | |
+
+### Which kernel a test boots
+
+`slip-test.sh` and `ssh-test.sh` boot the kernel with networking, `release-test.sh` boots both, and all
+others the one without. For the other kernel: `shell-test.sh -k build/kbuild-net/vmlinux.bin`, likewise
+`serial-test.sh` and `slip-test.sh`.
 
 ### Running them side by side
 
@@ -146,19 +156,21 @@ grep -aH 'nommu: Alloc\|Out of memory\|panic\|allocation failure' build/t-*/*.lo
 
 | Changed | Run |
 | --- | --- |
-| kernel configuration or memory | all of them |
+| kernel configuration or memory | all of them, and shell on both kernels |
 | `userland/busybox*.frag`, the C library | shell, install, slip, serial `-L` |
-| `userland/install.sh`, `acsipart.c` | install |
+| `userland/install.sh`, `acsipart.c` | install (`folder` checks both config files) |
 | `slipup.c`, `sliphold.c`, `tools/slip-host.py` | slip (with `-N example.com` if online) |
 | `userland/ssh.c`, `userland/dropbear/` | ssh, and `tools/dropbear-build.sh -H` |
 | the serial driver | serial, serial `-L`, slip |
-| the loader | hatari-boot, install, floppy |
+| the loader, `tools/build-all.sh` | release, install, floppy |
 | `tools/dist.sh` | floppy |
 
 ### Known traps
 
 - `floppy-test.sh` stops with exit 1 when `build/dist/` holds more than one floppy set. Name one:
-  `-f build/dist/stlx-<version>-floppy`. With three disks, also give it `-n 45000`.
+  `-f build/dist/stlx-<version>-floppy`.
+- `screen-text.py` finds the kernel's font from the repository's root: run it, and scripts that use
+  `shell-drive.py`, from there, or no text on a screenshot is recognised.
 - Hatari writes to disk images. Test on a copy of `build/release/disk.img`.
 - Hatari can't show serial errors or real timing:
   `project/reference/serial-line.md` § "What Hatari can and can't show".

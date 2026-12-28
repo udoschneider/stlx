@@ -36,7 +36,7 @@ The device on the PC is `/dev/ttyUSB0` or similar on Linux, `/dev/cu.usbserial-.
 
 ## Login over the port
 
-1. Add `getty=ttyS0` to the end of the `root=` line in `LINUX.CFG` on the TOS partition, and boot.
+1. Add `getty=ttyS0` to the end of the `root=` line in `LINUX.CFG` (or `NETLINUX.CFG`) on the TOS partition, and boot.
 2. Connect at 19200 8N1 and log in as `root`, no password. **Anyone on the other end of the cable is
    root**, so leave the word out when you don't need it.
 

@@ -17,6 +17,8 @@
  * route in one small program: BusyBox's slattach would stay resident
  * with a 32 KB data block.
  *
+ * On the kernel without networking it says which loader starts the other one.
+ *
  * Every line starts with "stlx slipup:". Exit status 0 when sl0 is up.
  * Built as a bFLT binary by tools/userbuild.sh.
  */
@@ -108,6 +110,15 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
+	/* socket() is not there at all without CONFIG_NET */
+	s = socket(AF_INET, SOCK_DGRAM, 0);
+	if (s < 0 && errno == ENOSYS) {
+		say("this kernel has no networking. Start Linux with NETLINUX.TTP", NULL);
+		return 1;
+	}
+	if (s < 0)
+		return fail("socket");
+
 	/* the line: raw 19200 8N1; O_NONBLOCK so that open() never waits for DCD */
 	fd = open(dev, O_RDWR | O_NOCTTY | O_NONBLOCK);
 	if (fd < 0)
@@ -129,9 +140,6 @@ int main(int argc, char **argv)
 	if (ioctl(fd, SIOCGIFNAME, ifr.ifr_name) < 0)
 		return fail("interface name");
 
-	s = socket(AF_INET, SOCK_DGRAM, 0);
-	if (s < 0)
-		return fail("socket");
 	set_addr(&ifr.ifr_addr, a);
 	if (ioctl(s, SIOCSIFADDR, &ifr) < 0)
 		return fail("address");

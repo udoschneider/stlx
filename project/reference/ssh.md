@@ -45,9 +45,11 @@ prompt can use up the rest; raise the limit on the server if it does.
 
 ## Memory
 
-- `dbclient` needs 126 KB for its text in one block of 128 KB, and 32 KB for data and stack.
+- ssh runs on the kernel with networking only: start Linux with `NETLINUX.TTP`.
+- `dbclient` needs 124 KB for its text in one piece, and 32 KB for data and stack.
 - The first ssh leaves `ssh-hold` behind. It keeps that text loaded, and the kernel shares it with every
-  later ssh. Without it, one start in five or so found no block. It costs about 130 KB until it is
+  later ssh. Before kernel patch 0022, which takes any long enough row of
+  free pages, one start in five or so found no aligned block without it. It costs about 130 KB until it is
   killed (`ps`, `kill`) or the machine is shut down.
 - With `sl0` up, a shell and `ssh-hold`, `MemAvailable` is about 250 KB while `free` runs.
 - "no 128 KB of memory in one piece": exit the shells on Alt+F2 and Alt+F3, or reboot and use ssh early.
@@ -81,7 +83,8 @@ protect nothing. `userland/ssh.c`, which runs as `ssh` and `ssh-keygen`, takes c
   X25519. The patch uses the 68000's 16 × 16 bit multiply in assembly, a separate square, a cheaper
   point doubling, and one combined computation for verifying. Secret values decide no branch and no
   address, as in the original.
-- **The kernel:** patch 0021 frees the whole page cache, if need be, for a program's large block.
+- **The kernel:** patch 0021 frees the whole page cache, if need be, for a program's large block, and
+  patch 0022 accepts free pages in a row that aren't an aligned block.
 
 This is our own change to cryptographic code. It has been compared with the original and with the RFC
 test vectors, as below, but nobody else has reviewed it.

@@ -71,8 +71,8 @@ cp build/release/disk.img /tmp/stlx.img
      --rs232-in /tmp/stlx-serial --rs232-out /tmp/stlx-serial
    ```
 
-3. **Boot Linux.** On the EmuTOS desktop open drive C, double-click `LINUX.TTP` and press Return in
-   the parameter dialog. It reads `LINUX.CFG`, which must **not** contain `getty=ttyS0`.
+3. **Boot Linux.** On the EmuTOS desktop open drive C, double-click `NETLINUX.TTP` and press Return
+   in the parameter dialog. (`LINUX.TTP` starts the kernel without networking.) It reads `NETLINUX.CFG`, which must **not** contain `getty=ttyS0`.
 
 4. **At the shell prompt** (US keyboard layout):
 
@@ -211,7 +211,7 @@ says nothing about the real line. A full 296-byte packet takes about 155 ms each
 | --- | --- |
 | `slip-host: no libslirp found` | Install it, or `--lib FILE`. On a Mac, check that Python and the library have the same architecture. |
 | Hatari starts, but the bridge never shows a packet | Hatari was started before the bridge, or without both `--rs232-in` and `--rs232-out`. Stop both and start the bridge first. |
-| `slipup` works, but something else eats the bytes | `getty=ttyS0` is still in `LINUX.CFG`, or `serial-term.py` is on the same link. Check with `ps`, remove the word, reboot. |
+| `slipup` works, but something else eats the bytes | `getty=ttyS0` is still in `NETLINUX.CFG`, or `serial-term.py` is on the same link. Check with `ps`, remove the word, reboot. |
 | `slipup: the SLIP line discipline: failed` | The kernel has no SLIP: it is older than the networking release. |
 | `slipup: default route: failed`, `File exists` | `sl0` is already up. Harmless: the link keeps working. |
 | `slipup: /bin/sliphold: failed` | The root is older than the networking release. Install the current one. |
@@ -289,4 +289,4 @@ doesn't pace or lose bytes, so this proves the protocol, not the real line.
 ## Open
 
 - Loss on a real line, with and without RTS/CTS: `backlog/20261227_mfp_serial_megaste_run.md`.
-- Whether a 2 MB STFM should get a kernel without networking. No 2 MB run has been made.
+- Whether the kernel without networking is enough for a 2 MB STFM. No 2 MB run has been made.

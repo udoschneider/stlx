@@ -37,7 +37,7 @@ while getopts "d:m:c:o:qh" opt; do
     *) exit 2 ;;
   esac
 done
-kernel=${KERNEL:-$here/build/kbuild-st/vmlinux.bin}
+kernel=${KERNEL:-$here/build/kbuild-net/vmlinux.bin}
 ttp=$here/build/loader/LINUX.TTP
 sshd=$(PATH=$PATH:/usr/sbin command -v sshd) || { echo "no sshd (apt install openssh-server)" >&2; exit 2; }
 for f in "$kernel" "$ttp" "$here/build/userland/ssh" "$here/build/dropbear/built"; do

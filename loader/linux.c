@@ -2,11 +2,18 @@
 /*
  * LINUX.TTP: start the Atari ST no-MMU Linux kernel from TOS.
  *
- *   LINUX.TTP kernel=<file> [initrd=<file>] [addr=<hex>] [cpu=8|16]
+ *   LINUX.TTP [kernel=<file>] [initrd=<file>] [addr=<hex>] [cpu=8|16]
  *             [cache=on|off] -- <kernel command line>
  *
+ * NETLINUX.TTP is the same program for the kernel with networking. TOS does
+ * not tell a program its own name, so tools/ttpbuild.sh builds it twice:
+ *
+ *   built as       started as     config file    kernel, unless kernel= says
+ *   (default)      LINUX.TTP      LINUX.CFG      VMLINUX.BIN
+ *   -DNET          NETLINUX.TTP   NETLINUX.CFG   NETLINUX.BIN
+ *
  * Started with an empty parameter line, the program reads the same words
- * from LINUX.CFG in its directory instead: the lines joined with spaces, a
+ * from its config file in its directory instead: the lines joined with spaces, a
  * '#' starting a comment that runs to the end of its line, CR LF or LF line
  * ends. The desktop's parameter dialog takes about 53 characters and EmuCON
  * 76, which a real command line outgrows; the file does not. A parameter
@@ -42,6 +49,16 @@
 typedef unsigned long u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
+
+#ifdef NET
+#define PROG		"NETLINUX.TTP"
+#define CFG_NAME	"NETLINUX.CFG"
+#define KERNEL_NAME	"NETLINUX.BIN"
+#else
+#define PROG		"LINUX.TTP"
+#define CFG_NAME	"LINUX.CFG"
+#define KERNEL_NAME	"VMLINUX.BIN"
+#endif
 
 struct basepage {
 	u32 p_lowtpa, p_hitpa;
@@ -212,7 +229,7 @@ static char line[192];
 
 static void say(const char *s)
 {
-	Cconws("LINUX.TTP: ");
+	Cconws(PROG ": ");
 	Cconws(s);
 	Cconws("\r\n");
 }
@@ -314,12 +331,11 @@ static u32 cookie(u32 id)
 	return 0;
 }
 
-#define CFG_NAME	"LINUX.CFG"
 #define ARGS_MAX	512		/* the joined file; the basepage gives 126 */
 
 static char args[ARGS_MAX];
 static char cfg[1024];
-static char cfg_name[80];	/* LINUX.CFG or the file named on the line */
+static char cfg_name[80];	/* CFG_NAME or the file named on the line */
 static char folder[80];		/* "stlxdir=" + a GEMDOS path (64 + 1) */
 
 /* "<the config file's name><text>" as one line on the console */
@@ -401,7 +417,7 @@ static void folder_word(void)
 
 long ttp_main(struct basepage *bp)
 {
-	const char *kernel = 0, *initrd = 0, *cmdline = "";
+	const char *kernel = KERNEL_NAME, *initrd = 0, *cmdline = "";
 	int cpu = 0, cache = 0;	/* 0 untouched, 8/16, 1 off / 2 on */
 	u32 kaddr = KERNEL_ADDR_DEFAULT;
 	u32 ksize, isize = 0, kround, iround = 0;
@@ -448,13 +464,13 @@ long ttp_main(struct basepage *bp)
 		}
 	}
 	if (i == n) {
-		/* nothing typed: LINUX.CFG in this directory */
+		/* nothing typed: the config file in this directory */
 		n = read_cfg();
 		if (!n) {
 			say("no parameters and no " CFG_NAME " in this folder");
-			say("usage: LINUX.TTP kernel=<file> [initrd=<file>] [addr=<hex>]");
+			say("usage: " PROG " [kernel=<file>] [initrd=<file>] [addr=<hex>]");
 			say("       [cpu=8|16] [cache=on|off] -- <kernel command line>");
-			say("   or: LINUX.TTP <config file>, the same words in a file,");
+			say("   or: " PROG " <config file>, the same words in a file,");
 			say("       one or more lines, # a comment; " CFG_NAME " if none typed");
 			return 1;
 		}
@@ -510,7 +526,7 @@ long ttp_main(struct basepage *bp)
 		p = q;
 	}
 	if (!kernel || !*kernel || cpu < 0 || cache < 0 || !kaddr || (kaddr & 3)) {
-		say("usage: LINUX.TTP kernel=<file> [initrd=<file>] [addr=<hex>]");
+		say("usage: " PROG " [kernel=<file>] [initrd=<file>] [addr=<hex>]");
 		say("       [cpu=8|16] [cache=on|off] -- <kernel command line>");
 		return 1;
 	}
@@ -606,7 +622,7 @@ long ttp_main(struct basepage *bp)
 	p = put_hex(p, machine);
 	p = put_str(p, ", command line: ");
 	*p = 0;
-	Cconws("LINUX.TTP: ");
+	Cconws(PROG ": ");
 	Cconws(line);
 	Cconws(*cmdline ? cmdline : "(kernel default)");
 	Cconws("\r\n");

@@ -163,3 +163,9 @@ Reading the results:
   `damaged` in slip-host.py's last line.
 - `tools/slip-host.py --device` has not yet been run on a real serial port. On a Mac the device is
   `/dev/cu.usbserial-...`.
+
+## 2026-12-28: Run C needs NETLINUX.TTP
+
+Releases now carry two kernels (the two-kernels item, `kernel_without_networking`). Run C, the SLIP
+pings, needs the one with networking: start `NETLINUX.TTP`, and keep `getty=` out of `NETLINUX.CFG`. Runs A
+and B work with either; record which.

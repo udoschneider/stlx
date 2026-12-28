@@ -23,7 +23,7 @@ On Apple silicon, Python and libslirp must both be arm64; Homebrew's and Apple's
 
        ./start-hatari.sh
 
-4. On the EmuTOS desktop open drive C, double-click LINUX.TTP and press Return in the parameter
+4. On the EmuTOS desktop open drive C, double-click NETLINUX.TTP and press Return in the parameter
    dialog. The shell prompt takes a while (the ST runs at 8 MHz); Hatari's fast-forward helps.
 5. At the prompt. The keyboard has the US layout, so `-` and `/` may sit elsewhere:
 
@@ -52,7 +52,7 @@ Don't run `tools/serial-term.py` at the same time: both use the same link.
 
 | File | What |
 | --- | --- |
-| disk.img | the disk: a TOS partition with the loader and kernel, and the installed Linux root |
+| disk.img | the disk: a TOS partition with the loaders and kernels, and the installed Linux root |
 | etos256uk.img | EmuTOS, the ROM (GPL; docs/EMUTOS-README.txt) |
 | docs/README.md | the project's README |
 | docs/README-ST.TXT | the notes that ship to the ST |

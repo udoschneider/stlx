@@ -32,19 +32,20 @@
 #      power went out on;
 #   6. unmounts, mounts again read-only and checks /init and the marker
 #      before saying "done";
-#   7. checks LINUX.CFG next to ROOT.TGZ, the boot line LINUX.TTP reads when
-#      started without parameters (the installer itself was started with the
-#      parameter INSTALL.CFG): when its one uncommented root= line names
-#      another partition, it offers to put the partition just written there,
-#      every other byte staying (CR LF included). This is the one write to
-#      a TOS partition, it is opt-in, and when the line is not found the
-#      file is left alone and the line to type is printed instead.
+#   7. checks LINUX.CFG and NETLINUX.CFG next to ROOT.TGZ, the boot lines that
+#      LINUX.TTP and NETLINUX.TTP read when started without parameters (the
+#      installer itself was started with the parameter INSTALL.CFG): where
+#      the one uncommented root= line names another partition, it offers to
+#      put the partition just written there, every other byte staying (CR LF
+#      included). These are the only writes to a TOS partition, one question
+#      covers both, and when the line is not found the file is left alone
+#      and the line to type is printed instead.
 #
 # "install=acsiDpN" on the kernel command line (the kernel hands init
 # "key=value" words as environment) names the target without the question,
 # "install=acsiDpN,force" also answers yes to the overwrite questions and
 # powers off when done: the unattended Hatari run of tools/install-test.sh.
-# force does not answer the LINUX.CFG question: "install=acsiDpN,force,cfg"
+# force does not answer the config file question: "install=acsiDpN,force,cfg"
 # does. The id check stands under force as well, and the target, its id and
 # the countdown are printed on every path, because a command line copied
 # from the test onto a real machine must not wipe anything silently.
@@ -314,9 +315,9 @@ sync
 phase=done
 
 say "done: $target holds the stlx root (label $LABEL). It is safe to power off."
-bootline="kernel=VMLINUX.BIN -- root=/dev/$target rw rdinit=/none init=/init"
+bootline="-- root=/dev/$target rw rdinit=/none init=/init"
 
-# ---- LINUX.CFG: the boot line names the partition just written -------------
+# ---- LINUX.CFG, NETLINUX.CFG: the boot lines name the partition just written -
 
 CR=$(printf '\r')
 set_root() { # line device -> the line with root=/dev/device
@@ -353,41 +354,55 @@ set_cfg_root() { # in out device: the root= word of the uncommented line set, th
 		printf '%s%s\n' "$l" "$cr" >> "$2"
 	done < "$1"
 }
-cfgfile=$TOS$srcdir/LINUX.CFG
-if [ ! -f "$cfgfile" ]; then
-	say "no LINUX.CFG next to ROOT.TGZ; boot with: LINUX.TTP $bootline"
-elif ! cfgdev=$(cfg_root "$cfgfile") || [ -z "$cfgdev" ]; then
-	say "LINUX.CFG in $srcdir/ has no single root= line; left as it is."
-	say "Boot with: LINUX.TTP $bootline"
-elif [ "$cfgdev" = "$target" ]; then
-	say "LINUX.CFG in $srcdir/ boots $target: LINUX.TTP started without parameters starts it."
-else
+wrong=
+for name in LINUX NETLINUX; do
+	cfgfile=$TOS$srcdir/$name.CFG
+	if [ ! -f "$cfgfile" ]; then
+		say "no $name.CFG next to ROOT.TGZ; boot with: $name.TTP $bootline"
+	elif ! cfgdev=$(cfg_root "$cfgfile") || [ -z "$cfgdev" ]; then
+		say "$name.CFG in $srcdir/ has no single root= line; left as it is."
+		say "Boot with: $name.TTP $bootline"
+	elif [ "$cfgdev" = "$target" ]; then
+		say "$name.CFG in $srcdir/ boots $target: $name.TTP started without parameters starts it."
+	else
+		say "$name.CFG in $srcdir/ boots root=/dev/$cfgdev, not the partition just written."
+		wrong="$wrong${wrong:+ }$name"
+	fi
+done
+if [ -n "$wrong" ]; then
+	files=
+	for name in $wrong; do files="$files${files:+ and }$name.CFG"; done
 	if [ -n "$cfg" ]; then
-		say "Write $target into LINUX.CFG? (cfg: yes)"
+		say "Write $target into $files? (cfg: yes)"
 		ans=yes
 	elif [ -n "$force" ]; then
-		say "LINUX.CFG left as it is (force without cfg); it boots $cfgdev"
+		say "$files left as before (force without cfg)"
 		ans=no
 	else
-		say "LINUX.CFG in $srcdir/ boots root=/dev/$cfgdev, not the partition just written."
-		say "  root=/dev/$cfgdev becomes root=/dev/$target, nothing else changes."
-		ask "Write $target into LINUX.CFG? Type yes:"
+		say "  its root= becomes root=/dev/$target, nothing else changes."
+		ask "Write $target into $files? Type yes:"
 	fi
 	if [ "$ans" != yes ]; then
-		say "LINUX.CFG unchanged; boot with: LINUX.TTP $bootline"
-	elif ! set_cfg_root "$cfgfile" /tmp/linux.cfg "$target" ||
-	     [ "$(cfg_root /tmp/linux.cfg)" != "$target" ]; then
-		say "LINUX.CFG could not be rewritten; left as it is. Boot with: LINUX.TTP $bootline"
+		say "$files unchanged; to boot, give the loader: $bootline"
 	elif ! mount -o remount,rw /dev/$source $TOS 2>>$LOGFILE; then
-		say "$source does not remount read-write; LINUX.CFG unchanged. Boot with: LINUX.TTP $bootline"
+		say "$source does not remount read-write; $files unchanged. To boot, give the loader: $bootline"
 	else
-		cat /tmp/linux.cfg > "$cfgfile" && sync && mount -o remount,ro /dev/$source $TOS 2>>$LOGFILE
-		if cmp -s /tmp/linux.cfg "$cfgfile"; then
-			say "LINUX.CFG written: LINUX.TTP started without parameters now boots $target. Its lines:"
-			while IFS= read -r l; do say "  ${l%"$CR"}"; done < "$cfgfile"
-		else
-			say "LINUX.CFG does not read back as written; check it, or boot with: LINUX.TTP $bootline"
-		fi
+		for name in $wrong; do
+			cfgfile=$TOS$srcdir/$name.CFG
+			if ! set_cfg_root "$cfgfile" /tmp/new.cfg "$target" ||
+			   [ "$(cfg_root /tmp/new.cfg)" != "$target" ]; then
+				say "$name.CFG could not be rewritten; left as it is. Boot with: $name.TTP $bootline"
+				continue
+			fi
+			cat /tmp/new.cfg > "$cfgfile" && sync
+			if cmp -s /tmp/new.cfg "$cfgfile"; then
+				say "$name.CFG written: $name.TTP started without parameters now boots $target. Its lines:"
+				while IFS= read -r l; do say "  ${l%"$CR"}"; done < "$cfgfile"
+			else
+				say "$name.CFG does not read back as written; check it, or boot with: $name.TTP $bootline"
+			fi
+		done
+		mount -o remount,ro /dev/$source $TOS 2>>$LOGFILE
 	fi
 fi
 umount $TOS

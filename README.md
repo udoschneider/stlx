@@ -25,11 +25,12 @@ first build also builds the container image.
 
 ```sh
 tools/build-all.sh         # all of the below, in order, into build/release/:
-                           # LINUX.TTP, VMLINUX.BIN, INSTALL.CPI, ROOT.TGZ,
+                           # two loaders and kernels, INSTALL.CPI, ROOT.TGZ,
                            # README.TXT and disk.img; stops at the first failure
 tools/fetch-kernel.sh      # clone the base at BASE, apply kernel/patches
-tools/kbuild.sh            # kernel + first initramfs -> build/kbuild-st/vmlinux.bin
-tools/ttpbuild.sh          # the TOS-side loader -> build/loader/LINUX.TTP
+tools/kbuild.sh            # kernel + first initramfs -> build/kbuild-st/vmlinux.bin;
+                           # -n: with networking -> build/kbuild-net/vmlinux.bin
+tools/ttpbuild.sh          # the TOS-side loaders -> build/loader/LINUX.TTP, NETLINUX.TTP
 tools/fetch-emutos.sh      # EmuTOS 1.4 ROM for Hatari -> build/emutos/
 tools/uclibc-build.sh      # uClibc-ng without threads -> build/uclibc/sysroot
 tools/userbuild.sh         # user space (userland/) -> build/userland/<name>, bFLT
@@ -62,6 +63,8 @@ tools/ssh-test.sh          # ssh typed on the ST against this machine's sshd: ke
 tools/install-test.sh      # the installer: install onto a blank LNX partition,
                            # boot the result twice, the interactive path, every
                            # refusal, an XGM chain; one exit code per case
+tools/release-test.sh      # the release's disk.img booted by both loaders, and the
+                           # memory that the kernel without networking promises
 tools/mac-package.sh       # the release's disk image, EmuTOS, the networking
                            # bridge and the docs as one archive for a Mac
 ```
@@ -79,17 +82,26 @@ it: `project/reference/memory-on-4mb.md`.
 
 ## Booting on a machine
 
-Copy `LINUX.TTP` and `vmlinux.bin` (as `VMLINUX.BIN`) onto any medium TOS can
+A release has two kernels for the same installed system, each with its own
+loader:
+
+| Start | Reads | Kernel | Available at the prompt |
+|---|---|---|---|
+| `LINUX.TTP` | `LINUX.CFG` | `VMLINUX.BIN`, without networking | about 1170 KB, a free block of 1 MB |
+| `NETLINUX.TTP` | `NETLINUX.CFG` | `NETLINUX.BIN`, with networking and ssh | about 410 KB |
+
+By hand, copy `LINUX.TTP` and `vmlinux.bin` (as `VMLINUX.BIN`) onto any medium TOS can
 read and start the loader with, for example,
 
     kernel=VMLINUX.BIN -- console=tty0 console=nfcon debug=nfcon
 
-in the desktop's parameter dialog. Options before `--`: `initrd=<cpio>`,
+in the desktop's parameter dialog. Options before `--`: `kernel=<file>` (the
+loader's own kernel from the table if left out), `initrd=<cpio>`,
 `addr=<hex>` (kernel link address, 0x1000), `cpu=8|16` and `cache=on|off`
 (Mega STE only). Started with nothing typed, the loader reads the same
-words from `LINUX.CFG` in its folder (one or more lines, `#` comments); a
+words from its config file in its folder (one or more lines, `#` comments); a
 single word without `=`, such as `INSTALL.CFG`, names another such file.
-The release ships `LINUX.CFG` with the boot line and `INSTALL.CFG` with the
+The release ships `LINUX.CFG` and `NETLINUX.CFG` with the boot line and `INSTALL.CFG` with the
 installer's. The loader needs 4 MB and says so otherwise. What it hands
 the kernel is in `docs/boot-handoff.md`. On a real machine the kernel's
 output appears on the screen once the text console is up (see
@@ -158,7 +170,7 @@ shapes and their numbers are in `project/workflow/`, the BusyBox item.
 ## The serial port
 
 The modem port is `/dev/ttyS0` (the MFP's USART, 50 to 19200 baud, RTS/CTS).
-With `getty=ttyS0` on the kernel command line (in `LINUX.CFG`) init runs a
+With `getty=ttyS0` on the kernel command line (in `LINUX.CFG` or `NETLINUX.CFG`) init runs a
 getty on it at 19200 8N1, and `root` logs in without a password. Without
 the word the port is free for other programs. `sertest` on the root and
 `tools/serial-xfer.py` on a PC measure a transfer over a null-modem cable;
@@ -173,7 +185,7 @@ LINK`. Ctrl-] quits.
 ## Networking
 
 IPv4 over CSLIP on the modem port, as a client: `ping`, `nc`, `telnet` and `ssh`.
-On the ST, `slipup` brings up `sl0` (19200 baud, RTS/CTS; `-n` without, `-p`
+Start Linux with `NETLINUX.TTP`. On the ST, `slipup` brings up `sl0` (19200 baud, RTS/CTS; `-n` without, `-p`
 plain SLIP), sets the default route and leaves the small `sliphold` behind to
 keep the port open. It can't share the port with `getty=ttyS0`.
 
@@ -205,11 +217,11 @@ limits and the memory it needs: `project/reference/ssh.md`.
 
 The disk layout is TOS's business, the installer's is one partition. With a
 TOS partitioning tool (CHZPart, HDDRIVER, ICD) make a partition typed `LNX`
-(2 MB or more), copy `LINUX.TTP`, `VMLINUX.BIN`, `INSTALL.CPI` and
-`ROOT.TGZ` from `build/release/` onto a TOS partition of 8 MB or more (the
-size from which Linux reads it as FAT16), and start the loader with
+(2 MB or more), copy the files (not `disk.img`) from `build/release/` onto a TOS partition of 8 MB or more (the
+size from which Linux reads it as FAT16), and start `LINUX.TTP` with
+the one word
 
-    kernel=VMLINUX.BIN initrd=INSTALL.CPI -- console=tty0
+    INSTALL.CFG
 
 The installer (`userland/install.sh`, PID 1 of the install initramfs) lists
 every ACSI disk's partitions as the kernel numbers them, with id, size and
@@ -259,7 +271,7 @@ thing twice and checks the file it writes is still there.
 | `kernel/patches/` | the Atari ST platform: `arch/m68k/68000/atarist/`, Kconfig, `atarist_defconfig` (ext2, FAT read, no sysfs), `drivers/block/atari_acsi.c`, `drivers/video/console/atarist_con.c` (the console), `drivers/video/fbdev/atarist_fb.c` (its fbdev predecessor, not built), `drivers/input/keyboard/atarist_kbd.c`, `drivers/tty/serial/atarist_mfp.c` |
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
 | `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`, `sertest.c`, `slipup.c`, `sliphold.c`, `ssh.c`), Dropbear's patch and options (`dropbear/`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
-| `loader/` | `LINUX.TTP`, the TOS program that loads the kernel and jumps |
+| `loader/` | `LINUX.TTP` and `NETLINUX.TTP`, the TOS program that loads a kernel and jumps |
 | `docs/` | `boot-handoff.md`: what the loader hands the kernel |
 | `tools/` | fetch, build and boot scripts |
 | `docker/` | the build container and toolchain recipe |

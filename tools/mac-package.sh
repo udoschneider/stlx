@@ -9,7 +9,7 @@
 # Writes DIR/stlx-mac-<version>.tar.gz, <version> = git describe --always
 # --dirty --tags. The guide and the start script come from tools/mac/. The
 # version names the checkout; BUILD.txt in the archive also has the checksums
-# of the release's kernel and disk image, which may be older. Hatari and
+# of the release's kernels and disk image, which may be older. Hatari and
 # libslirp are not in it (brew install libslirp).
 # How to use the archive: project/reference/networking.md.
 #
@@ -27,7 +27,7 @@ while getopts "r:o:h" opt; do
   esac
 done
 emutos=$here/build/emutos
-for f in "$rel/disk.img" "$rel/VMLINUX.BIN" "$rel/README.TXT" "$emutos/etos256uk.img" "$emutos/readme.txt"; do
+for f in "$rel/disk.img" "$rel/VMLINUX.BIN" "$rel/NETLINUX.BIN" "$rel/README.TXT" "$emutos/etos256uk.img" "$emutos/readme.txt"; do
   [ -f "$f" ] || { echo "mac-package: no $f (tools/build-all.sh, tools/fetch-emutos.sh)" >&2; exit 1; }
 done
 version=$(cd "$here" && git describe --always --dirty --tags 2>/dev/null) || version=unknown
@@ -48,7 +48,7 @@ cp "$here"/docs/*.md "$p/docs/"
 cp "$here"/project/reference/*.md "$p/docs/reference/"
 {
   echo "stlx $version"
-  (cd "$rel" && sha256sum VMLINUX.BIN disk.img)
+  (cd "$rel" && sha256sum VMLINUX.BIN NETLINUX.BIN disk.img)
 } > "$p/BUILD.txt"
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"
 echo "== $out/$name.tar.gz"

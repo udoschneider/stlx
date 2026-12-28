@@ -8,6 +8,8 @@
 #             root variant with its image, logs, screenshots and results.txt
 #   -v VAR    root variant: xip, ext2 or both (default both; ext2 only when
 #             build/busybox/report.txt says its paper check passed)
+#   -k FILE   kernel (default build/kbuild-st/vmlinux.bin, the one without
+#             networking; build/kbuild-net/vmlinux.bin is the other)
 #   -o OPTS   loader options for the Mega STE runs (default "cpu=16 cache=on")
 #   -q        quick: the 16 MHz run of each variant only (no reboot, no 8 MHz)
 #
@@ -51,17 +53,17 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 dir=$here/build/shell-test
 variants="xip ext2"
 opts="cpu=16 cache=on"
+kernel=$here/build/kbuild-st/vmlinux.bin
 quick=
-while getopts "d:v:o:qh" opt; do
+while getopts "d:v:o:k:qh" opt; do
   case $opt in
-    d) dir=$OPTARG ;; o) opts=$OPTARG ;; q) quick=1 ;;
+    d) dir=$OPTARG ;; o) opts=$OPTARG ;; q) quick=1 ;; k) kernel=$OPTARG ;;
     v) case $OPTARG in both) variants="xip ext2" ;; xip|ext2) variants=$OPTARG ;; *) echo "bad variant $OPTARG" >&2; exit 2 ;; esac ;;
     h) sed -n '2,/^set -/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1; exit 0 ;;
     *) exit 2 ;;
   esac
 done
 
-kernel=$here/build/kbuild-st/vmlinux.bin
 ttp=$here/build/loader/LINUX.TTP
 bb=$here/build/busybox
 for f in "$kernel" "$ttp" "$bb/busybox" "$bb/busybox.links" "$bb/report.txt" "$here/build/userland/stlxinit"; do

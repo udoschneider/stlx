@@ -9,6 +9,7 @@
 #
 # With <version> = git describe --always --dirty --tags, writes
 #   DIR/stlx-<version>.zip       LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ
+#                                NETLINUX.TTP NETLINUX.BIN NETLINUX.CFG
 #                                README.TXT LINUX.CFG INSTALL.CFG VERSION.TXT, flat, 8.3 names: unzip
 #                                it into a folder of the TOS partition (STZip
 #                                2.6 on the ST, anything on a PC); VERSION.TXT
@@ -49,7 +50,7 @@ while getopts "r:o:h" opt; do
     *) exit 2 ;;
   esac
 done
-files="LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG"
+files="LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG NETLINUX.TTP NETLINUX.BIN NETLINUX.CFG"
 for f in $files; do
   [ -f "$rel/$f" ] || { echo "dist: no $rel/$f (tools/build-all.sh makes the release)" >&2; exit 1; }
 done
@@ -91,7 +92,7 @@ fi
 echo "$unarj_ttp_sha  $udir/pkg/unarj.ttp" | sha256sum -c --quiet - || fail "checksum mismatch on unarj.ttp"
 echo "$unarj_txt_sha  $udir/pkg/unarj.txt" | sha256sum -c --quiet - || fail "checksum mismatch on unarj.txt"
 
-# ---- the staging directory: the seven files ------------------------------------
+# ---- the staging directory: the release's files ------------------------------------
 stage=$here/build/dist-stage
 rm -rf "$stage" && mkdir -p "$stage" || exit 1
 for f in $files; do cp "$rel/$f" "$stage/$f" || exit 1; done

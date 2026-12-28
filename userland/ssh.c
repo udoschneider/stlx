@@ -38,6 +38,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -251,6 +252,17 @@ int main(int argc, char **argv)
 	if (strcmp(name, "ssh-hold") == 0)
 		return hold();
 	keygen = strcmp(name, "ssh-keygen") == 0;
+	if (!keygen) {
+		/* before asking for keys: no socket() without CONFIG_NET */
+		int s = socket(AF_INET, SOCK_STREAM, 0);
+
+		if (s < 0 && errno == ENOSYS) {
+			fail("this kernel has no networking. Start Linux with NETLINUX.TTP");
+			return 1;
+		}
+		if (s >= 0)
+			close(s);
+	}
 	umask(077);
 	if (keygen) {
 		prog = "/usr/libexec/dropbearkey";

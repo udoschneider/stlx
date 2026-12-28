@@ -1,9 +1,19 @@
 #!/bin/bash
-# Build the Atari ST kernel and its initramfs in the stlx-build container.
+# Build one of the two Atari ST kernels and its initramfs in the stlx-build
+# container.
 #
-# Usage: tools/kbuild.sh [make targets...]        default: vmlinux + vmlinux.bin
-#   KBUILD_OUT=dir   output directory (default build/kbuild-st)
+# Usage: tools/kbuild.sh [-n] [make targets...]   default: vmlinux + vmlinux.bin
+#   -n               the kernel with networking, NETLINUX.BIN, in
+#                    build/kbuild-net; without -n the small one, VMLINUX.BIN,
+#                    in build/kbuild-st
+#   KBUILD_OUT=dir   output directory; a .config that is already there is
+#                    used as it is
 #   JOBS=n           parallel jobs (default: nproc)
+#
+# Both come from the same source and atarist_defconfig, which has networking;
+# the small one switches CONFIG_NET off and nothing else. That leaves about
+# 750 KB more memory and a 1 MB block at the prompt (the two-kernels item,
+# project/workflow; tools/release-test.sh checks it).
 #
 # The kernel is compiled with the crosstool-ng m68k uClinux toolchain from the
 # stlx-xtools volume (docker/README.md), not with Debian's m68k-linux-gnu gcc
@@ -18,7 +28,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 src=${LINUX_DIR:-$here/build/linux}
-out=${KBUILD_OUT:-$here/build/kbuild-st}
+net=n def=$here/build/kbuild-st
+if [ "${1:-}" = -n ]; then net=y def=$here/build/kbuild-net; shift; fi
+out=${KBUILD_OUT:-$def}
+own=${KBUILD_OUT:+1}
 jobs=${JOBS:-$(nproc)}
 image=${STLX_IMAGE:-stlx-build}
 mkdir -p "$out"
@@ -33,7 +46,7 @@ sed "s|@OUT@|/out|g" "$here/initramfs/initramfs.list.in" > "$out/initramfs.list"
 cross=${CROSS_COMPILE:-m68k-atarist-uclinux-uclibc-}
 podman run --rm --userns=keep-id \
   -v "$src:/src/linux" -v "$out:/out" -v stlx-xtools:/home/build/x-tools:ro \
-  -e CROSS="$cross" \
+  -e CROSS="$cross" -e NET="$net" -e OWN="$own" \
   -v "$here/initramfs:/initramfs:ro" -v "$here/tools:/tools:ro" \
   "$image" bash -ec '
     cd /src/linux
@@ -44,8 +57,15 @@ podman run --rm --userns=keep-id \
     ${CROSS}gcc -m68000 -c -o /out/init.o /initramfs/init.S
     ${CROSS}objcopy -O binary -j .text /out/init.o /out/init.bin
     python3 -I /tools/mkbflt.py /out/init.bin /out/init.bflt
-    if [ ! -f /out/.config ] || [ arch/m68k/configs/atarist_defconfig -nt /out/.config ]; then
+    has_net() { if grep -q "^CONFIG_NET=y$" /out/.config; then echo y; else echo n; fi; }
+    if [ ! -f /out/.config ] || [ arch/m68k/configs/atarist_defconfig -nt /out/.config ] ||
+       { [ -z "$OWN" ] && [ "$(has_net)" != "$NET" ]; }; then
       $K atarist_defconfig >/dev/null
+      if [ "$NET" = n ]; then
+        scripts/config --file /out/.config --disable NET
+        $K olddefconfig >/dev/null
+      fi
+      [ "$(has_net)" = "$NET" ] || { echo "CONFIG_NET did not become $NET" >&2; exit 1; }
     fi
     if ! grep -q "^CONFIG_INITRAMFS_SOURCE=\"/out/initramfs.list\"$" /out/.config; then
       scripts/config --file /out/.config --set-str INITRAMFS_SOURCE /out/initramfs.list

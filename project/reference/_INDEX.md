@@ -28,7 +28,7 @@ release.
 ## memory-on-4mb.md
 
 **Topic:** Memory on a 4 MB machine without an MMU.
-**Covers:** The contiguous-block rule and BusyBox's 32 KB limit, the measured budget and the 700 KB
+**Covers:** The two kernels and what each leaves free, the contiguous-block rule and BusyBox's 32 KB limit, the measured budget and the 700 KB
 floor, how to measure a change, reading an allocation failure, the user-space and kernel levers and
 what each gained, a checklist for new features.
 **Consult when:** adding anything to the kernel or to BusyBox, a program fails with "out of memory", a
