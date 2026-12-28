@@ -13,10 +13,9 @@
  * PID 1, sync, remount the root read-only and act accordingly.
  *
  * It also keeps BusyBox's text mapped (hold_text). On an ext2 root the first
- * process that runs BusyBox loads its text into one contiguous block, 268 KB
- * out of a free block of 512 KB, and the others share it (mm/nommu.c,
- * do_mmap). When the last shell exited, the text went with it, no such block
- * was left, and no shell could start again.
+ * process that runs BusyBox loads its text, 268 KB in one piece, and the
+ * others share it (mm/nommu.c, do_mmap). When the last shell exited, the text
+ * went with it, no such piece was left, and no shell could start again.
  *
  * Two more virtual terminals, tty2 and tty3 (Alt+F2, Alt+F3 on the ST
  * keyboard; Alt+F1 returns), each get a shell the first time the console is

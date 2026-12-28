@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: stlx <stlx@localhost>
+Date: Mon, 28 Dec 2026 14:15:25 +0000
+Subject: [PATCH] nommu: a program's memory needs free pages in a row, not an
+ aligned block
+
+The buddy allocator hands out 128 KB only at a multiple of 128 KB. On the
+4 MB Atari ST the SSH client's 124 KB of text failed to load with 236 KB
+free in a row, because a page in use sat on either side of the boundary.
+A text of 268 KB needed an aligned 512 KB, which only a fresh boot has.
+
+When alloc_pages_exact() fails, look for enough free pages in a row and
+take those. The search runs without the zone lock, which would keep
+interrupts off for too long on a 68000; what it finds is checked again
+under the lock.
+---
+ mm/internal.h   |  1 +
+ mm/nommu.c      |  8 +++++-
+ mm/page_alloc.c | 67 +++++++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 75 insertions(+), 1 deletion(-)
+
+diff --git a/mm/internal.h b/mm/internal.h
+index 526ad50e3..013e05e07 100644
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -755,6 +755,7 @@ void calculate_min_free_kbytes(void);
+ int __meminit init_per_zone_wmark_min(void);
+ 
+ extern int __isolate_free_page(struct page *page, unsigned int order);
++void *alloc_free_run(unsigned long nr);
+ extern void __putback_isolated_page(struct page *page, unsigned int order,
+ 				    int mt);
+ 
+diff --git a/mm/nommu.c b/mm/nommu.c
+index 074c4fde5..3d539379d 100644
+--- a/mm/nommu.c
++++ b/mm/nommu.c
+@@ -964,15 +964,21 @@ static int do_mmap_private(struct vm_area_struct *vma,
+ 	 */
+ 	base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL |
+ 				 __GFP_RETRY_MAYFAIL | __GFP_NOWARN);
++	/* no aligned block: enough free pages in a row will do */
++	if (!base)
++		base = alloc_free_run(total);
+ 	/*
+ 	 * Without compaction the page allocator gives up on a large block
+ 	 * after one round of reclaim, with most of the page cache still there.
+ 	 * Cached pages are all over the memory, so go on until they are gone.
+ 	 */
+ 	for (tries = 0; !base && order > PAGE_ALLOC_COSTLY_ORDER && tries < 12;
+-	     tries++)
++	     tries++) {
+ 		base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL |
+ 					 __GFP_RETRY_MAYFAIL | __GFP_NOWARN);
++		if (!base)
++			base = alloc_free_run(total);
++	}
+ 	if (!base)
+ 		goto enomem;
+ 
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 68cc05bf4..16a7486ad 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -5686,6 +5686,73 @@ void *alloc_pages_exact_noprof(size_t size, gfp_t gfp_mask)
+ }
+ EXPORT_SYMBOL(alloc_pages_exact_noprof);
+ 
++#ifndef CONFIG_MMU
++/**
++ * alloc_free_run - take free pages that lie in a row, wherever they start
++ * @nr: the number of pages
++ *
++ * The buddy allocator finds a block only at a multiple of its own size: 236 KB
++ * free in a row don't give 128 KB when a page in use sits on either side of the
++ * boundary. Without an MMU a program's text and data need a row of pages but
++ * no alignment. This does not reclaim anything. The search runs without the
++ * zone lock, because interrupts are off under it; what it finds is checked
++ * again when it is taken.
++ *
++ * Return: the address of @nr single pages, as alloc_pages_exact() gives, or
++ * %NULL when there is no such row or it was lost meanwhile.
++ */
++void *alloc_free_run(unsigned long nr)
++{
++	unsigned long start, pfn, end, p, flags;
++	unsigned int order;
++	struct zone *zone;
++	struct page *page;
++
++	for_each_populated_zone(zone) {
++		drain_all_pages(zone);
++		end = zone_end_pfn(zone);
++		start = pfn = zone->zone_start_pfn;
++		while (pfn < end && pfn - start < nr) {
++			page = pfn_to_page(pfn);
++			order = PageBuddy(page) ? buddy_order_unsafe(page) : NR_PAGE_ORDERS;
++			if (order < NR_PAGE_ORDERS)
++				pfn += 1UL << order;
++			else
++				start = ++pfn;
++		}
++		if (pfn - start < nr || pfn > end)
++			continue;
++
++		spin_lock_irqsave(&zone->lock, flags);
++		for (p = start; p < start + nr; p += 1UL << order) {
++			page = pfn_to_page(p);
++			if (!PageBuddy(page))
++				break;
++			order = buddy_order(page);
++			if (!__isolate_free_page(page, order))
++				break;
++			set_page_private(page, order);
++		}
++		spin_unlock_irqrestore(&zone->lock, flags);
++
++		/* single pages of what was taken; p is its end */
++		for (pfn = start; pfn < p; pfn += 1UL << order) {
++			page = pfn_to_page(pfn);
++			order = page_private(page);
++			post_alloc_hook(page, order, GFP_KERNEL, ALLOC_DEFAULT);
++			set_page_refcounted(page);
++			split_page(page, order);
++		}
++		/* give back what is too much, or all of it */
++		for (pfn = p < start + nr ? start : start + nr; pfn < p; pfn++)
++			__free_page(pfn_to_page(pfn));
++		if (p >= start + nr)
++			return page_address(pfn_to_page(start));
++	}
++	return NULL;
++}
++#endif
++
+ /**
+  * alloc_pages_exact_nid - allocate an exact number of physically-contiguous
+  *			   pages on a node.
