@@ -10,6 +10,7 @@ band: later
 | ------- | ---------- |
 | Thought | 2026-12-03 |
 | Backlog | 2026-12-03 |
+| Active  | 2026-12-28 |
 
 ## 2026-12-03: Initial thought
 
@@ -72,3 +73,7 @@ Linux has no base-and-bounds framework that could use the logic even if it exist
   thought if the research says "present".
 - Mega STE and later machines, unless the chip comparison in the first criterion shows the same
   silicon.
+
+## 2026-12-28: Activated
+
+Acceptance criteria and out-of-scope list confirmed by the maintainer, unchanged.

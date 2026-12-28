@@ -288,7 +288,7 @@ Decisions this promotion fixes that the reviews found unrecorded:
 - Anything graphical beyond the text console; colour modes.
 - Booting without TOS (floppy boot sector, ROM, partition boot).
 - Upstreaming to linux-m68k; see trigger above.
-- The Mega ST relocation hardware research: `backlog/20261203_mega_st_mmu_relocation_research.md`.
+- The Mega ST relocation hardware research: `active/20261203_mega_st_mmu_relocation_research.md`.
 
 ## Open questions (dated)
 
