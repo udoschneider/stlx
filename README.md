@@ -128,7 +128,8 @@ NatFeats log.
 
 BusyBox 1.36.1 with hush (the only shell BusyBox offers without an MMU) and
 42 applets (`userland/busybox.frag`: ls, cat, mount, free, dmesg, ps, grep,
-vi, ping, nc, telnet and the rest) is one 280 KB bFLT. On this kernel a flat binary's text is
+vi, ping, nc, telnet and the rest) is one 286 KB bFLT. Tab completes commands
+and paths, the arrow keys edit the line and recall the last 15. On this kernel a flat binary's text is
 copied into RAM for every running process when the file is on ext2, and
 mapped in place and shared when it comes from the initramfs, so
 `tools/mkroot.sh` stages the root in two shapes:

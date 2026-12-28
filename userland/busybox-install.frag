@@ -46,3 +46,6 @@ CONFIG_HUSH_LOCAL=y
 # CONFIG_FEATURE_TOP_INTERACTIVE is not set
 # CONFIG_FEATURE_TOP_CPU_USAGE_PERCENTAGE is not set
 # CONFIG_FEATURE_TOPMEM is not set
+# the installer asks questions; line editing is for the installed shell
+# CONFIG_FEATURE_EDITING is not set
+# CONFIG_FEATURE_TAB_COMPLETION is not set

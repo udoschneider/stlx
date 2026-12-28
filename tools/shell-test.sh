@@ -27,6 +27,7 @@
 #      exec timings, vi opened on /etc/profile and quit (the largest applet,
 #      for the stack size), then mkdir/touch/ls, "type shutdown", one shot
 #      of top, Alt+F2 with the shell's fd 0 shown on the second terminal, Alt+F1 back, and
+#      Tab completion of a path and of commands, cursor keys and history,
 #      poweroff. One screenshot per command.
 #   B. The same image booted again: cat /root/marker must show the marker.
 #   C. Stock ST 8 MHz (-m st -c 8): the prompt, then cat /proc/uptime around
@@ -42,7 +43,8 @@
 # ls output or the free output; 4 an exec failure was seen (ENOMEM, "can't",
 # "Cannot allocate", "re-execute" on a screenshot, "Unable to" from the flat
 # loader in the log); 5 the marker is missing after the reboot; 6 run C
-# failed; 7 the virtual terminals did not switch. With -v both, the first failing variant's code is returned after
+# failed; 7 the virtual terminals did not switch; 8 Tab
+# completion, cursor keys or history failed. With -v both, the first failing variant's code is returned after
 # both ran; results.txt is written for whatever ran.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -138,6 +140,18 @@ vt 1
 type echo back-"1"; echo ok-"22"
 wait-screen ok-22
 shot a22
+keys ls -d /et<Tab>prof<Tab>; echo tab-"path"<Enter>
+wait-screen tab-path
+keys dme<Tab>| hea<Tab>-n 1; echo tab-"command"<Enter>
+wait-screen tab-command
+keys echo arrow-helo<Left>l<Enter>
+wait-screen arrow-hello
+keys echo between<Enter>
+sleep 1
+keys <Up><Up><Backspace>p; echo hist-"ok"<Enter>
+wait-screen arrow-hellp
+wait-screen hist-ok
+shot a23
 type poweroff
 EOF
 }
@@ -252,6 +266,8 @@ for v in $variants; do
     echo "$v: vi did not open and quit" >&2; code=3
   elif ! { has "$d/a19.png" "shutdown is a function" && has "$d/a20.png" "Mem:" && has "$d/a20.png" "uClinux atarist"; }; then
     echo "$v: mkdir/touch/ls, shutdown, top or uname is not as expected (a19, a20)" >&2; code=3
+  elif ! { has "$d/a23.png" "ls -d /etc/profile" && has "$d/a23.png" "dmesg | head -n 1" && has "$d/a23.png" "arrow-hello" && has "$d/a23.png" "arrow-hellp"; }; then
+    echo "$v: FAILED: Tab completion, the arrow keys or history" >&2; code=8
   elif ! { has "$d/a21.png" "tty2" && has "$d/a22.png" "back-1"; }; then
     echo "$v: the second virtual terminal did not come up or the first did not come back (a21, a22)" >&2; code=7
   fi

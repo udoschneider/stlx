@@ -1,0 +1,33 @@
+hush: history and Tab completion without job control
+
+Without CONFIG_HUSH_JOB the shell never creates the line editor's state, so
+CONFIG_FEATURE_EDITING gives cursor movement only: history and completion
+are flags in that state. stlx has no job control.
+
+--- a/shell/hush.c
++++ b/shell/hush.c
+@@ -8193,7 +8193,7 @@
+ 	return find_builtin_helper(name, bltins2, &bltins2[ARRAY_SIZE(bltins2)]);
+ }
+ 
+-#if ENABLE_HUSH_JOB && ENABLE_FEATURE_TAB_COMPLETION
++#if ENABLE_HUSH_INTERACTIVE && ENABLE_FEATURE_TAB_COMPLETION
+ static const char * FAST_FUNC get_builtin_name(int i)
+ {
+ 	if (/*i >= 0 && */ i < ARRAY_SIZE(bltins1)) {
+@@ -10717,6 +10717,15 @@
+ 	}
+ 	if (G_interactive_fd) {
+ 		close_on_exec_on(G_interactive_fd);
++# if ENABLE_FEATURE_EDITING
++		G.line_input_state = new_line_input_t(FOR_SHELL);
++#  if ENABLE_FEATURE_TAB_COMPLETION
++		G.line_input_state->get_exe_name = get_builtin_name;
++#  endif
++#  if EDITING_HAS_sh_get_var
++		G.line_input_state->sh_get_var = get_local_var_value;
++#  endif
++# endif
+ 	}
+ 	install_special_sighandlers();
+ #else

@@ -66,8 +66,13 @@ CONFIG_FEATURE_SH_MATH=y
 # else is found as an applet without a PATH search
 CONFIG_FEATURE_SH_NOFORK=y
 CONFIG_FEATURE_SH_STANDALONE=y
-# no line editing: the VT's canonical mode handles backspace, and editing
-# would be text plus a per-process buffer
+# line editing: Tab completes commands and paths, the arrows move in the line
+# and through the last 15 lines (kept in memory only). It costs 5.7 KB of text
+# and 176 bytes per process; the 32 KB block still fits
+CONFIG_FEATURE_EDITING=y
+CONFIG_FEATURE_EDITING_MAX_LEN=256
+CONFIG_FEATURE_EDITING_HISTORY=15
+CONFIG_FEATURE_TAB_COMPLETION=y
 
 # Init (used on the initramfs root; the ext2 root has its own tiny init)
 CONFIG_INIT=y

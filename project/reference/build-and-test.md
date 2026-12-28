@@ -87,6 +87,9 @@ never edit them by hand.
 
 - **An applet:** a line in `userland/busybox.frag`. The installer's BusyBox starts from the same file, so
   switch the applet off in `userland/busybox-install.frag` unless an install needs it.
+- **A change to BusyBox itself:** a patch in `userland/busybox-patches/`. `tools/busybox-build.sh` applies them
+  and unpacks the source again when they change. The one there gives `hush` history and Tab completion,
+  which BusyBox otherwise ties to job control.
 - **A program:** `userland/<name>.c` is built by itself. To get it onto the disk, add it to
   `tools/mkroot.sh`.
 - Afterwards read `build/busybox/report.txt`; see

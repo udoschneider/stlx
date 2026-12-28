@@ -135,7 +135,8 @@ C. Boot Linux
    7. Open LINUX.TTP again and press Return. After 8 to 15 s a shell prompt
       appears; poweroff, reboot and shutdown [-h|-r] work from it. Alt+F2
       and Alt+F3 open two more terminals (each gets its shell when first
-      shown), Alt+F1 returns. If you answered no in step 5, type the line
+      shown), Alt+F1 returns. Tab completes commands and file names (twice:
+      a list), the arrow keys recall the last 15 lines and edit them. If you answered no in step 5, type the line
       the installer printed instead (or put its partition into LINUX.CFG):
 
         kernel=VMLINUX.BIN -- root=/dev/acsi0p2 rw rdinit=/none init=/init

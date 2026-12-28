@@ -18,7 +18,8 @@
 #
 # The tarball (BusyBox 1.36.1) is downloaded into build/busybox-src/ once and
 # its sha256 checked against the one pinned below (busybox.net's .sha256 file,
-# verified 2026-12-03); a mismatch stops the build. The configuration is
+# verified 2026-12-03); a mismatch stops the build;
+# userland/busybox-patches/ is applied to it. The configuration is
 # "allnoconfig" plus userland/busybox.frag (KCONFIG_ALLCONFIG), so every
 # applet is a line in that file. The result is busybox_unstripped (a bFLT
 # cannot be stripped, elf2flt already did that); its flags must not include
@@ -64,8 +65,17 @@ if [ ! -f "$tarball" ]; then
   curl -fsSL -o "$tarball" "https://busybox.net/downloads/busybox-$ver.tar.bz2"
 fi
 echo "$sha  $tarball" | sha256sum -c --quiet - || { echo "checksum mismatch on $tarball" >&2; exit 1; }
-if [ ! -f "$srcdir/busybox-$ver/Makefile" ]; then
-  tar -C "$srcdir" -xjf "$tarball"
+# unpacked and patched afresh whenever userland/busybox-patches changes
+patches=("$here"/userland/busybox-patches/*.patch)
+patched=$(cat "${patches[@]}" | sha256sum | cut -d' ' -f1)
+if [ "$(cat "$srcdir/busybox-$ver/.stlx-patches" 2>/dev/null)" != "$patched" ]; then
+  tmp=$(mktemp -d "$srcdir/unpack.XXXXXX")
+  tar -C "$tmp" -xjf "$tarball"
+  for p in "${patches[@]}"; do patch -s -d "$tmp/busybox-$ver" -p1 < "$p"; done
+  echo "$patched" > "$tmp/busybox-$ver/.stlx-patches"
+  rm -rf "$srcdir/busybox-$ver"
+  mv "$tmp/busybox-$ver" "$srcdir/busybox-$ver"
+  rmdir "$tmp"
 fi
 
 if ! podman image exists "$image"; then
