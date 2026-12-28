@@ -25,6 +25,14 @@ after which change, running them in parallel, the release files and the Mac pack
 **Consult when:** setting up a machine, changing the kernel or userland, choosing tests, or making a
 release.
 
+## mega-st-mmu.md
+
+**Topic:** Whether the Mega ST's memory controller can relocate or protect user programs (it can't).
+**Covers:** The verdict and its evidence: chip pins, part numbers across ST, Mega ST, STE and Mega STE,
+recovered schematics, FPGA cores, manuals, and the unreleased "EST" machine the scheme was specified for.
+**Consult when:** someone suggests hardware memory protection on an ST, or a register at `FF8003`-`FF800F`
+comes up.
+
 ## memory-on-4mb.md
 
 **Topic:** Memory on a 4 MB machine without an MMU.
