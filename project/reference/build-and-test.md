@@ -177,7 +177,8 @@ grep -aH 'nommu: Alloc\|Out of memory\|panic\|allocation failure' build/t-*/*.lo
 
 ## Releasing
 
-1. Commit first. The version is `git describe`, and uncommitted changes add `-dirty` to every file name.
+1. Commit first, and for a public release tag the commit (`git tag -a v0.1.0`). The version is `git describe`,
+   and uncommitted changes add `-dirty` to every file name.
 2. `tools/build-all.sh`.
 3. All tests, as above, and the log search.
 4. Take what you need:
@@ -191,5 +192,10 @@ grep -aH 'nommu: Alloc\|Out of memory\|panic\|allocation failure' build/t-*/*.lo
 
 `mac-package.sh` packs the release that is already in `build/release/`, and doesn't rebuild it. The
 archive's `BUILD.txt` has the checksums of the kernel and the disk image inside.
+
+5. For a public release, push the commit and the tag, and attach the files to it with `gh release create`: the
+   zip, the floppy directory and `disk.img` zipped, the Mac archive, `SHA256SUMS`, and the **sources**. The binaries
+   are GPL and LGPL, so the patched kernel tree, this repository and the tarballs of BusyBox, uClibc-ng, Dropbear
+   and EmuTOS go next to them.
 
 `build/` is not in git. A release exists only where you copied it.

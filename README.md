@@ -4,6 +4,33 @@ Mainline Linux on a plain 68000 Atari ST / STE / Mega STE: no MMU, 4 MB of
 ST-RAM, booted from TOS. The goal is to see it boot, not to replace FreeMiNT.
 Planning and decisions live in `project/workflow/`.
 
+## Screenshots
+
+Taken in Hatari: a Mega STE at 16 MHz with 4 MB and a monochrome monitor, EmuTOS 1.4.
+
+| | |
+|---|---|
+| ![EmuTOS desktop with a window on drive C: the loaders, kernels and config files](docs/screenshots/desktop.png) | ![Kernel messages on the ST's screen, ending in the BusyBox shell prompt](docs/screenshots/boot.png) |
+| The disk image on the TOS side: start `LINUX.TTP` or `NETLINUX.TTP` | The kernel log and the shell prompt |
+| ![uname, /proc/cpuinfo, free and ls in the shell](docs/screenshots/shell.png) | ![slipup, ping and ifconfig over the serial port](docs/screenshots/network.png) |
+| An MC68000, no MMU, no FPU | Networking over the modem port, with `NETLINUX.TTP` |
+| ![The installer's partition table and its question for the target](docs/screenshots/installer.png) | ![The installer formatting the partition and unpacking the root](docs/screenshots/installed.png) |
+| The installer lists the partitions | and writes only the one you choose |
+
+## Download
+
+The [latest release](https://github.com/udoschneider/stlx/releases/latest) has, for a
+machine with 4 MB and a monochrome monitor:
+
+| For | File |
+|---|---|
+| an SD card (ACSI2STM, UltraSatan) or Hatari | `stlx-<version>-disk.img.zip`: a 16 MB disk with Linux installed |
+| an ST with a hard disk | `stlx-<version>.zip`: the installer's files, see "Installing on a machine" |
+| files brought over by floppy, onto a hard disk | `stlx-<version>-floppy.zip`: 720 KB disks as `.st` and `.msa` images |
+| Hatari on a Mac, with networking | `stlx-mac-<version>.tar.gz` |
+
+Writing the disk image to a card erases the card.
+
 ## Kernel base
 
 The kernel is Linux 7.3.5 as pinned by `BASE`:
@@ -272,7 +299,7 @@ thing twice and checks the file it writes is still there.
 | `initramfs/` | the first `/init` (assembly, no libc) and the initramfs list |
 | `userland/` | user-space programs built with uClibc-ng as bFLT (`rootinit.c`, `coninit.c`, `stlxinit.c`, `acsipart.c`, `sertest.c`, `slipup.c`, `sliphold.c`, `ssh.c`), Dropbear's patch and options (`dropbear/`), the installer `install.sh`, and the BusyBox configurations `busybox.frag` (the shell) and `busybox-install.frag` (the installer's extra applets) |
 | `loader/` | `LINUX.TTP` and `NETLINUX.TTP`, the TOS program that loads a kernel and jumps |
-| `docs/` | `boot-handoff.md`: what the loader hands the kernel |
+| `docs/` | `boot-handoff.md`: what the loader hands the kernel; `screenshots/`: the pictures above |
 | `tools/` | fetch, build and boot scripts |
 | `docker/` | the build container and toolchain recipe |
 | `build/` | everything fetched or built; not in git |
