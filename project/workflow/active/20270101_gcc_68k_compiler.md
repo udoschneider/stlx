@@ -10,6 +10,7 @@ band: later
 | ------- | ---------- |
 | Thought | 2027-01-01 |
 | Backlog | 2027-01-01 |
+| Active  | 2027-01-01 |
 
 ## 2027-01-01: Initial thought
 
@@ -111,6 +112,12 @@ For whoever starts it: the six build scripts that mount `stlx-xtools` also write
 `build/`, and the tests and `tools/mkroot.sh` read from there. So the switch has to cover the output
 directories as well as the volume, or the two compilers' programs get mixed. gcc-68k was at commit
 `be36c54a40d3c5139282e36b699f4d4cd1df243a` when this was written; choose the commit to pin at the start.
+
+## 2027-01-01: Activated
+
+Activated by the maintainer on the day of the promotion. The criteria and the out-of-scope list had been
+accepted in the same session and were unchanged, so they were not asked again. Pinned: gcc-68k commit
+`be36c54a40d3c5139282e36b699f4d4cd1df243a`.
 
 ## Acceptance criteria
 
