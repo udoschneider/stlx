@@ -178,6 +178,11 @@ needs no repair. Limit: patches 15, 17 and 23 need the optimizations and could n
 **KUnit:** in group 2 the two compilers differ in one suite, `stackinit`: two failures with gcc68k. The test
 expects the same stack position in two calls, which GCC does not promise; with `-fno-defer-pop` for that file
 both give 99 passed, 0 failed. `kunit_platform_device` fails with both.
+Group 1 (trees, bitmaps, division, checksums, crypto) ran to its end with both: 179 ok and the same 2 not ok
+(`kunit_platform_device` and its suite), and no other difference in 2,414 log lines.
+
+**The rule of round 2:** the suite passes in Hatari, and memory is over its line (+60 KB, 40 asked). Speed is at
+its line: 8 to 11%. Correctness: no bug shown in our build. Open: the run on the Mega STE.
 
 ## Acceptance criteria
 
