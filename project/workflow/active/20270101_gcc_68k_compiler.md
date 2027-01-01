@@ -184,6 +184,19 @@ Group 1 (trees, bitmaps, division, checksums, crypto) ran to its end with both: 
 **The rule of round 2:** the suite passes in Hatari, and memory is over its line (+60 KB, 40 asked). Speed is at
 its line: 8 to 11%. Correctness: no bug shown in our build. Open: the run on the Mega STE.
 
+## 2027-01-01: The suite on the package for the Mega STE, and a lost character
+
+The whole suite ran again on the clean build `v0.1.0-3-g2631f53-gcc68k`, the one meant for the Mega STE. 15 of 16
+runs passed. `serial-test.sh -L` failed once: getty saw `oot` instead of `root`. Repeated, it passed 4 of 4
+with this build and 4 of 4 with stock.
+
+It is not the compiler. Answering getty's prompt at once, again and again within one boot, loses the first character with
+both: 30 of 666 tries with stock, 31 of 723 with gcc68k. With 0.1 s before typing: 0 of 454 (gcc68k not tried,
+stock only). In a run with 12 lost characters the driver's `rx` count is 12 short and shows no overrun. The driver
+reads the data register in one place while receiving, and counts there, so the loss looks to be before the driver, in
+Hatari or the pty. That is not proven. v0.1.0 has the same driver. The test is unchanged, so it can fail this way
+again, in roughly 1 of 20 runs.
+
 ## Acceptance criteria
 
 - **Switchable:** one setting picks the compiler for the whole build (kernels, loaders, C library, BusyBox,
