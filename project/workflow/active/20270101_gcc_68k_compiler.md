@@ -197,6 +197,14 @@ reads the data register in one place while receiving, and counts there, so the l
 Hatari or the pty. That is not proven. v0.1.0 has the same driver. The test is unchanged, so it can fail this way
 again, in roughly 1 of 20 runs.
 
+## 2027-01-01: The maintainer's run, in Hatari on a Mac
+
+Two screenshots from Hatari 2.6.1 (Mega STE, 4 MB, EmuTOS 1.4.0), not from the real machine. Both kernels boot,
+`/proc/version` names `gcc-68k be36c54`, `/root/test` survives, `free` shows 1216 KB available with `LINUX.TTP` and
+496 KB with `NETLINUX.TTP`. The second shows "mounting unchecked fs". With fresh images, `reboot` and `poweroff` leave
+ext2 marked clean with both compilers, and the next boot has no such line; so a session before it most likely
+ended without either. The run on the real Mega STE is still open.
+
 ## Acceptance criteria
 
 - **Switchable:** one setting picks the compiler for the whole build (kernels, loaders, C library, BusyBox,
