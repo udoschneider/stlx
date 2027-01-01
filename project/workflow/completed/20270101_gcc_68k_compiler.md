@@ -1,7 +1,6 @@
 ---
 type: code
 priority: Nice to Have
-band: later
 ---
 
 # GCC with joolzg's 68000 patches: test it, and make the compiler switchable
@@ -11,6 +10,7 @@ band: later
 | Thought | 2027-01-01 |
 | Backlog | 2027-01-01 |
 | Active  | 2027-01-01 |
+| Completed | 2027-01-01 |
 
 ## 2027-01-01: Initial thought
 
@@ -229,3 +229,38 @@ ended without either. The run on the real Mega STE is still open.
 - Changing the compiler of the releases: a later decision, after this item
 - A kernel built with `-O2`: even with the patches it is more than twice the size
 - TT and Falcon (68030)
+
+## 2027-01-01: Criteria revision
+
+Maintainer's decision: "an install, a boot and a file check on the Mega STE" moves to
+`backlog/20270101_gcc68k_megaste_run.md`, so that this item can close on what Hatari shows.
+
+## 2027-01-01: Close-out
+
+**Decision: keep the patched compiler as an option** (`STLX_CC=gcc68k`). The rule of round 2 is met on memory:
++60 KB available with `LINUX.TTP`, 40 asked. Speed, 8 to 11%, is at its line of 10% and doesn't decide. No bug of our
+current build was shown. Releases stay on the stock compiler.
+
+Acceptance criteria:
+
+- **Switchable:** verified. `tools/cc.sh` sets the toolchain and the output root; both `COMPILER` files name their
+  compiler; an unknown name stops with exit 2. Both builds booted again today: 1176 and 1232 KB with `LINUX.TTP`, 412
+  and 508 KB with `NETLINUX.TTP` (earlier runs of gcc68k showed 1236).
+- **Reproducible:** verified. `tools/toolchain-build.sh gcc68k` built it once from the pinned commit; the 32 checksums
+  were checked again, the 25-minute build was not repeated.
+- **Tested:** verified in Hatari. All 16 runs passed on the first build; on the clean build 15 of 16, and the serial
+  login, which lost a character, passed 4 of 4 repeats (it happens with both compilers, see above). KUnit: compared,
+  one difference, explained. Strict alignment: clean. The Mega STE part: see the revision.
+- **Measured:** verified, tables above.
+- **Decided and reported:** verified. The report for joolzg is written and handed to the maintainer, who posts it.
+
+Out of scope, all held: releases unchanged, no `-O2` kernel, nothing for the 68030.
+
+Verification run: `STLX_CC=gcc68k tools/hatari-boot.sh`, exit 0.
+
+Spawn-outs: `backlog/20270101_gcc68k_megaste_run.md`. How to use the compiler: `project/reference/build-and-test.md`
+and `docker/README.md`.
+
+## 2027-01-01: Implementation notes
+
+Intervention level: minor. The maintainer ran the image in Hatari and moved the Mega STE check out.
