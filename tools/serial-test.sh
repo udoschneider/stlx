@@ -30,9 +30,10 @@
 # 2 setup error; 3 the boot or sertest failed (see run.log).
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=$here/build/serial-test
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+dir=$bld/serial-test
 bytes=65536 crtscts= login= machine=megaste clock=16 ram=4 opts="cpu=16 cache=on"
-kernel=$here/build/kbuild-st/vmlinux.bin
+kernel=$bld/kbuild-st/vmlinux.bin
 while getopts "d:n:CLm:c:r:o:k:h" opt; do
   case $opt in
     d) dir=$OPTARG ;; n) bytes=$OPTARG ;; C) crtscts=1 ;; L) login=1 ;; m) machine=$OPTARG ;;
@@ -42,8 +43,8 @@ while getopts "d:n:CLm:c:r:o:k:h" opt; do
   esac
 done
 
-ttp=$here/build/loader/LINUX.TTP
-sertest=$here/build/userland/sertest
+ttp=$bld/loader/LINUX.TTP
+sertest=$bld/userland/sertest
 for f in "$kernel" "$ttp" "$sertest"; do
   [ -f "$f" ] || { echo "missing $f (tools/kbuild.sh, tools/ttpbuild.sh, tools/userbuild.sh)" >&2; exit 2; }
 done

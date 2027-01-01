@@ -15,7 +15,8 @@
 # produce; neither is allowed in the loader.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-out=${TTP_OUT:-$here/build/loader}
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+out=${TTP_OUT:-$bld/loader}
 image=${STLX_IMAGE:-stlx-build}
 cross=${CROSS_COMPILE:-m68k-atarist-uclinux-uclibc-}
 mkdir -p "$out"
@@ -26,7 +27,7 @@ if ! podman image exists "$image"; then
 fi
 
 podman run --rm --userns=keep-id \
-  -v "$out:/out" -v stlx-xtools:/home/build/x-tools:ro -e CROSS="$cross" \
+  -v "$out:/out" -v "$xtools":/home/build/x-tools:ro -e CROSS="$cross" \
   -v "$here/loader:/loader:ro" -v "$here/tools:/tools:ro" \
   "$image" bash -ec '
     cd /out
@@ -49,3 +50,4 @@ podman run --rm --userns=keep-id \
     build NETLINUX.TTP -DNET
     build LINUX.TTP ""
   '
+stamp_cc

@@ -54,6 +54,8 @@ first build also builds the container image.
 tools/build-all.sh         # all of the below, in order, into build/release/:
                            # two loaders and kernels, INSTALL.CPI, ROOT.TGZ,
                            # README.TXT and disk.img; stops at the first failure
+tools/toolchain-build.sh   # the cross compiler, once per machine; "gcc68k": a second one
+                           # with joolzg's 68000 patches, used when STLX_CC=gcc68k is set
 tools/fetch-kernel.sh      # clone the base at BASE, apply kernel/patches
 tools/kbuild.sh            # kernel + first initramfs -> build/kbuild-st/vmlinux.bin;
                            # -n: with networking -> build/kbuild-net/vmlinux.bin

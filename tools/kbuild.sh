@@ -27,9 +27,10 @@
 # the cpio is built into the kernel.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
 src=${LINUX_DIR:-$here/build/linux}
-net=n def=$here/build/kbuild-st
-if [ "${1:-}" = -n ]; then net=y def=$here/build/kbuild-net; shift; fi
+net=n def=$bld/kbuild-st
+if [ "${1:-}" = -n ]; then net=y def=$bld/kbuild-net; shift; fi
 out=${KBUILD_OUT:-$def}
 own=${KBUILD_OUT:+1}
 jobs=${JOBS:-$(nproc)}
@@ -45,7 +46,7 @@ sed "s|@OUT@|/out|g" "$here/initramfs/initramfs.list.in" > "$out/initramfs.list"
 
 cross=${CROSS_COMPILE:-m68k-atarist-uclinux-uclibc-}
 podman run --rm --userns=keep-id \
-  -v "$src:/src/linux" -v "$out:/out" -v stlx-xtools:/home/build/x-tools:ro \
+  -v "$src:/src/linux" -v "$out:/out" -v "$xtools":/home/build/x-tools:ro \
   -e CROSS="$cross" -e NET="$net" -e OWN="$own" \
   -v "$here/initramfs:/initramfs:ro" -v "$here/tools:/tools:ro" \
   "$image" bash -ec '
@@ -79,3 +80,4 @@ podman run --rm --userns=keep-id \
         $(grep ^CONFIG_KERNELBASE= /out/.config | cut -d= -f2)
     fi
   ' -- "${@:-vmlinux}"
+stamp_cc

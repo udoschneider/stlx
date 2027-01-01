@@ -45,7 +45,8 @@
 # and the distribution item.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-out=$here/build/release
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+out=$bld/release
 while getopts "o:h" opt; do
   case $opt in
     o) out=$OPTARG ;;
@@ -76,18 +77,18 @@ step "the C library without threads" "$here/tools/uclibc-build.sh"
 step "user space" "$here/tools/userbuild.sh"
 step "the SSH client" "$here/tools/dropbear-build.sh"
 step "BusyBox for the shell" "$here/tools/busybox-build.sh"
-step "BusyBox for the installer" "$here/tools/busybox-build.sh" -f "$here/userland/busybox-install.frag" -o "$here/build/busybox-install"
-step "the ext2 root and ROOT.TGZ" "$here/tools/mkroot.sh" -t "$here/build/release-root"
-step "the install initramfs" "$here/tools/mkroot.sh" -i "$here/build/release-install"
+step "BusyBox for the installer" "$here/tools/busybox-build.sh" -f "$here/userland/busybox-install.frag" -o "$bld/busybox-install"
+step "the ext2 root and ROOT.TGZ" "$here/tools/mkroot.sh" -t "$bld/release-root"
+step "the install initramfs" "$here/tools/mkroot.sh" -i "$bld/release-install"
 
 files="LINUX.TTP VMLINUX.BIN INSTALL.CPI ROOT.TGZ README.TXT LINUX.CFG INSTALL.CFG NETLINUX.TTP NETLINUX.BIN NETLINUX.CFG"
 for f in $files disk.img sizes.txt; do rm -f "${out:?}/${f:?}"; done
-cp "$here/build/loader/LINUX.TTP" "$out/LINUX.TTP" &&
-cp "$here/build/kbuild-st/vmlinux.bin" "$out/VMLINUX.BIN" &&
-cp "$here/build/loader/NETLINUX.TTP" "$out/NETLINUX.TTP" &&
-cp "$here/build/kbuild-net/vmlinux.bin" "$out/NETLINUX.BIN" &&
-cp "$here/build/release-install/INSTALL.CPI" "$out/INSTALL.CPI" &&
-cp "$here/build/release-root/ROOT.TGZ" "$out/ROOT.TGZ" || { echo "build-all: copying the files failed" >&2; exit 1; }
+cp "$bld/loader/LINUX.TTP" "$out/LINUX.TTP" &&
+cp "$bld/kbuild-st/vmlinux.bin" "$out/VMLINUX.BIN" &&
+cp "$bld/loader/NETLINUX.TTP" "$out/NETLINUX.TTP" &&
+cp "$bld/kbuild-net/vmlinux.bin" "$out/NETLINUX.BIN" &&
+cp "$bld/release-install/INSTALL.CPI" "$out/INSTALL.CPI" &&
+cp "$bld/release-root/ROOT.TGZ" "$out/ROOT.TGZ" || { echo "build-all: copying the files failed" >&2; exit 1; }
 
 # README.TXT: what the user does on the ST, in TOS terms; CR LF for TOS editors
 sed 's/$/\r/' > "$out/README.TXT" <<'TXT'
@@ -267,16 +268,17 @@ write_cfg "$out/INSTALL.CFG" install
 
 # disk.img: the TOS partition holds the release files; the root partition
 # holds the installed root, with the marker a real install writes
-boot=$here/build/release-boot
+boot=$bld/release-boot
 rm -rf "$boot" && mkdir -p "$boot" || exit 1
 for f in $files; do cp "$out/$f" "$boot/" || exit 1; done
-mkdir -p "$here/build/release-root/root/etc"
-echo "stlx root written into disk.img by tools/build-all.sh" > "$here/build/release-root/root/etc/stlx-installed"
-step "disk.img" "$here/tools/mkacsi-image.sh" -b 8 -r 8 -n "$here/build/release-root/nodes" "$out/disk.img" "$boot" "$here/build/release-root/root"
+mkdir -p "$bld/release-root/root/etc"
+echo "stlx root written into disk.img by tools/build-all.sh" > "$bld/release-root/root/etc/stlx-installed"
+step "disk.img" "$here/tools/mkacsi-image.sh" -b 8 -r 8 -n "$bld/release-root/nodes" "$out/disk.img" "$boot" "$bld/release-root/root"
 
+cp "$bld/COMPILER" "$out/COMPILER.txt" || exit 1
 (cd "$out" && ls -l $files disk.img | awk '{printf "%-12s %10d bytes\n", $NF, $5}') | tee "$out/sizes.txt"
 echo "== release in $out"
 
 step "the distribution: the zip and the floppy set" "$here/tools/dist.sh" -r "$out"
-cat "$here/build/dist/dist.txt"
-echo "== distribution in $here/build/dist"
+cat "$bld/dist/dist.txt"
+echo "== distribution in $bld/dist"

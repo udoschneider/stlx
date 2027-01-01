@@ -25,7 +25,8 @@
 # initramfs's /init and mount root= instead (see tools/hatari-ttp-boot.sh).
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=$here/build/acsi-test
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+dir=$bld/acsi-test
 machine=megaste clock=16 ram=4 keep= opts=
 while getopts "d:m:c:r:o:kh" opt; do
   case $opt in
@@ -36,9 +37,9 @@ while getopts "d:m:c:r:o:kh" opt; do
   esac
 done
 
-kernel=${KERNEL:-$here/build/kbuild-st/vmlinux.bin}
-ttp=$here/build/loader/LINUX.TTP
-rootinit=$here/build/userland/rootinit
+kernel=${KERNEL:-$bld/kbuild-st/vmlinux.bin}
+ttp=$bld/loader/LINUX.TTP
+rootinit=$bld/userland/rootinit
 for f in "$kernel" "$ttp" "$rootinit"; do
   [ -f "$f" ] || { echo "missing $f (tools/kbuild.sh, tools/ttpbuild.sh, tools/userbuild.sh)" >&2; exit 2; }
 done

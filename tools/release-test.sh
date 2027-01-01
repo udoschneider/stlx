@@ -22,7 +22,8 @@
 # a missing message; 4 less memory than the floor, or no 1 MB block.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-rel=$here/build/release dir=$here/build/release-test floor=1100
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+rel=$bld/release dir=$bld/release-test floor=1100
 while getopts "r:d:f:h" opt; do
   case $opt in
     r) rel=$OPTARG ;; d) dir=$OPTARG ;; f) floor=$OPTARG ;;

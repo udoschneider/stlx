@@ -29,7 +29,8 @@
 # Exit status: 0 passed; 1 a check failed; 2 setup; 3 a boot failed.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=$here/build/ssh-test machine=megaste clock=16 opts="cpu=16 cache=on" quick=
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+dir=$bld/ssh-test machine=megaste clock=16 opts="cpu=16 cache=on" quick=
 while getopts "d:m:c:o:qh" opt; do
   case $opt in
     d) dir=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;; o) opts=$OPTARG ;; q) quick=1 ;;
@@ -37,10 +38,10 @@ while getopts "d:m:c:o:qh" opt; do
     *) exit 2 ;;
   esac
 done
-kernel=${KERNEL:-$here/build/kbuild-net/vmlinux.bin}
-ttp=$here/build/loader/LINUX.TTP
+kernel=${KERNEL:-$bld/kbuild-net/vmlinux.bin}
+ttp=$bld/loader/LINUX.TTP
 sshd=$(PATH=$PATH:/usr/sbin command -v sshd) || { echo "no sshd (apt install openssh-server)" >&2; exit 2; }
-for f in "$kernel" "$ttp" "$here/build/userland/ssh" "$here/build/dropbear/built"; do
+for f in "$kernel" "$ttp" "$bld/userland/ssh" "$bld/dropbear/built"; do
   [ -f "$f" ] || { echo "missing $f (tools/build-all.sh)" >&2; exit 2; }
 done
 mkdir -p "$dir" && dir=$(cd "$dir" && pwd) || exit 2
@@ -52,7 +53,7 @@ cp "$ttp" "$dir/boot/LINUX.TTP" && cp "$kernel" "$dir/boot/VMLINUX.BIN" || exit 
 printf '#Z 01 C:\\LINUX.TTP@\r\n' > "$dir/boot/EMUDESK.INF"
 "$here/tools/mkroot.sh" -e "$dir" > "$dir/stage.txt" || exit 2
 [ ! -e "$dir/root/etc/random-seed" ] || { echo "the root ships a random seed" >&2; exit 1; }
-install -m 755 "$here/build/dropbear/curvetest" "$dir/root/bin/curvetest" || exit 2
+install -m 755 "$bld/dropbear/curvetest" "$dir/root/bin/curvetest" || exit 2
 "$here/tools/mkacsi-image.sh" -n "$dir/nodes" "$dir/login.img" "$dir/boot" "$dir/root" > /dev/null &&
   cp "$dir/login.img" "$dir/curve.img" || exit 2
 

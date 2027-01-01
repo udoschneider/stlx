@@ -16,7 +16,8 @@
 # The build fails when the result does not start with the bFLT magic.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-out=${USER_OUT:-$here/build/userland}
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+out=${USER_OUT:-$bld/userland}
 image=${STLX_IMAGE:-stlx-build}
 cross=${CROSS_COMPILE:-m68k-atarist-uclinux-uclibc-}
 mkdir -p "$out"
@@ -29,8 +30,8 @@ fi
 "$here/tools/uclibc-build.sh"   # the C library without threads, build/uclibc/sysroot
 
 podman run --rm --userns=keep-id \
-  -v "$out:/out" -v stlx-xtools:/home/build/x-tools:ro -e CROSS="$cross" \
-  -v "$here/userland:/userland:ro" -v "$here/build/uclibc/sysroot:/sysroot:ro" \
+  -v "$out:/out" -v "$xtools":/home/build/x-tools:ro -e CROSS="$cross" \
+  -v "$here/userland:/userland:ro" -v "$bld/uclibc/sysroot:/sysroot:ro" \
   "$image" bash -ec '
     cd /out
     command -v ${CROSS}gcc >/dev/null || { echo "${CROSS}gcc not found: build the toolchain first (docker/README.md)" >&2; exit 2; }
@@ -48,3 +49,4 @@ podman run --rm --userns=keep-id \
       printf "%s: %d bytes bFLT\n" "$name" "$(stat -c %s "$name")"
     done
   '
+stamp_cc

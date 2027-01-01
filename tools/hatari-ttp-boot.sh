@@ -78,10 +78,11 @@
 # exits.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-kernel=$here/build/kbuild-st/vmlinux.bin
-ttp=$here/build/loader/LINUX.TTP
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+kernel=$bld/kbuild-st/vmlinux.bin
+ttp=$bld/loader/LINUX.TTP
 initrd=
-dir=$here/build/boot
+dir=$bld/boot
 acsi=
 image=
 require_root=

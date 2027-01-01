@@ -48,6 +48,7 @@
 # installer item.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
 mode=
 while getopts "xetih" opt; do
   case $opt in
@@ -59,9 +60,9 @@ done
 shift $((OPTIND - 1))
 [ -n "$mode" ] && [ $# -eq 1 ] || { echo "usage: $0 -x|-e|-t|-i DIR" >&2; exit 2; }
 dir=$1
-bb=$here/build/busybox
-[ "$mode" = install ] && bb=$here/build/busybox-install
-gen=$here/build/kbuild-st/usr/gen_init_cpio
+bb=$bld/busybox
+[ "$mode" = install ] && bb=$bld/busybox-install
+gen=$bld/kbuild-st/usr/gen_init_cpio
 for f in "$bb/busybox" "$bb/busybox.links"; do
   [ -f "$f" ] || { echo "missing $f (tools/busybox-build.sh${mode:+ -f userland/busybox-install.frag -o build/busybox-install})" >&2; exit 2; }
 done
@@ -101,7 +102,7 @@ link_lines() { # BusyBox's links as gen_init_cpio lines
   done < "$bb/busybox.links"
 }
 stage_ext2() { # DIR/root and DIR/nodes
-  local init=$here/build/userland/stlxinit r=$dir/root
+  local init=$bld/userland/stlxinit r=$dir/root
   [ -f "$init" ] || { echo "missing $init (tools/userbuild.sh)" >&2; exit 2; }
   mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "$r/etc" "$r/proc" "$r/root" "$r/tmp" "$r/dev"
   cp "$bb/busybox" "$r/bin/busybox" && chmod 755 "$r/bin/busybox"
@@ -111,26 +112,26 @@ stage_ext2() { # DIR/root and DIR/nodes
   done < "$bb/busybox.links"
   cp "$init" "$r/init" && chmod 755 "$r/init"
   # the serial check's ST side, for the run on the machine (userland/sertest.c)
-  if [ -f "$here/build/userland/sertest" ]; then
-    cp "$here/build/userland/sertest" "$r/bin/sertest" && chmod 755 "$r/bin/sertest"
+  if [ -f "$bld/userland/sertest" ]; then
+    cp "$bld/userland/sertest" "$r/bin/sertest" && chmod 755 "$r/bin/sertest"
   fi
   # sl0 on the modem port in one command (userland/slipup.c), and the name
   # server slirp answers as on the other end (tools/slip-host.py)
   for p in slipup sliphold; do
-    if [ -f "$here/build/userland/$p" ]; then
-      cp "$here/build/userland/$p" "$r/bin/$p" && chmod 755 "$r/bin/$p"
+    if [ -f "$bld/userland/$p" ]; then
+      cp "$bld/userland/$p" "$r/bin/$p" && chmod 755 "$r/bin/$p"
     fi
   done
   # the SSH client: userland/ssh.c in front of Dropbear's programs. A release
   # (-t) must have it; the other tests' roots do without
-  if [ -f "$here/build/dropbear/built" ] && [ -f "$here/build/userland/ssh" ]; then
+  if [ -f "$bld/dropbear/built" ] && [ -f "$bld/userland/ssh" ]; then
     mkdir -p "$r/usr/libexec" "$r/usr/share/doc/dropbear"
-    cp "$here/build/userland/ssh" "$r/bin/ssh" && chmod 755 "$r/bin/ssh"
+    cp "$bld/userland/ssh" "$r/bin/ssh" && chmod 755 "$r/bin/ssh"
     ln -s ssh "$r/bin/ssh-keygen"
     for p in dbclient dropbearkey; do
-      cp "$here/build/dropbear/$p" "$r/usr/libexec/$p" && chmod 755 "$r/usr/libexec/$p"
+      cp "$bld/dropbear/$p" "$r/usr/libexec/$p" && chmod 755 "$r/usr/libexec/$p"
     done
-    cp "$here/build/dropbear/LICENSE" "$r/usr/share/doc/dropbear/LICENSE"
+    cp "$bld/dropbear/LICENSE" "$r/usr/share/doc/dropbear/LICENSE"
   elif [ "$mode" = tar ]; then
     echo "missing build/dropbear or build/userland/ssh (tools/dropbear-build.sh, tools/userbuild.sh)" >&2; exit 2
   fi
@@ -229,7 +230,7 @@ PY
   ;;
 install)
   [ -x "$gen" ] || { echo "missing $gen (tools/kbuild.sh)" >&2; exit 2; }
-  acsipart=$here/build/userland/acsipart
+  acsipart=$bld/userland/acsipart
   [ -f "$acsipart" ] || { echo "missing $acsipart (tools/userbuild.sh)" >&2; exit 2; }
   # two ACSI targets, every partition slot the kernel can create (16 minors
   # a target); the installer names the one it is told

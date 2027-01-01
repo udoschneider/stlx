@@ -25,7 +25,8 @@
 # path is tools/hatari-ttp-boot.sh through LINUX.TTP.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-kernel=$here/build/kbuild-st/vmlinux.bin
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+kernel=$bld/kbuild-st/vmlinux.bin
 addr=
 vbls=4000
 shot=

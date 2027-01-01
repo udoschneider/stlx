@@ -119,6 +119,66 @@ Activated by the maintainer on the day of the promotion. The criteria and the ou
 accepted in the same session and were unchanged, so they were not asked again. Pinned: gcc-68k commit
 `be36c54a40d3c5139282e36b699f4d4cd1df243a`.
 
+## 2027-01-01: Implementation and measurements
+
+**The patches fit.** All 32 apply to our GCC 16.2.0 on top of crosstool-ng's own patches and ours, without a
+rejected hunk, and build with uClinux, bFLT and `-msep-data`.
+
+**The switch:** `STLX_CC=gcc68k`, in `tools/cc.sh`, which every build and test script sources. It sets the podman
+volume and the output root (`build/gcc68k/`). `tools/toolchain-build.sh` builds either toolchain; for gcc68k it
+fetches the pinned commit and checks it against `docker/gcc68k/SHA256SUMS`. The compiler's version line names
+the commit, so the kernel banner does too; `COMPILER` and `COMPILER.txt` record it as well. The default
+build is unchanged: against v0.1.0 only build dates differ.
+
+**Sizes and memory**
+
+| | stock | gcc68k | |
+| --- | --- | --- | --- |
+| `VMLINUX.BIN`, text | 1,187,380 | 1,136,428 | -50,952 (4.3%) |
+| `NETLINUX.BIN`, text | 1,814,292 | 1,731,056 | -83,236 (4.6%) |
+| BusyBox, text | 274,628 | 264,380 | -10,248 (3.7%) |
+| `dbclient`, file | 131,560 | 127,148 | -4,412 (3.4%) |
+| available at the prompt, `LINUX.TTP` | 1176 KB | 1236 KB | **+60 KB** |
+| available at the prompt, `NETLINUX.TTP` | 412 KB | 508 KB | **+96 KB** |
+| available with `sl0` up | 788 KB | 868 KB | +80 KB |
+
+**Speed** in the ST's time (`tools/speed-test.sh`, seconds; the stock run repeated within 1%, `grep` at 8 MHz within 3%)
+
+| | 16 MHz stock | gcc68k | | 8 MHz stock | gcc68k | |
+| --- | --- | --- | --- | --- | --- | --- |
+| uptime when init starts | 8.89 | 8.18 | -8% | 13.18 | 11.87 | -10% |
+| 20 programs | 12.59 | 11.40 | -9% | 21.89 | 19.67 | -10% |
+| 20 pipelines | 24.46 | 22.25 | -9% | 42.78 | 38.28 | -11% |
+| `grep` through 280 KB, twice | 99.57 | 88.58 | -11% | 167.21 | 153.02 | -8% |
+| 200 lines on the screen | 18.73 | 17.07 | -9% | 27.36 | 24.70 | -10% |
+
+An ssh login with one command: 47 to 45 s at 16 MHz, 90 to 87 s at 8 MHz. Little changes where the time is in our own assembly: X25519 12.5 to 12.3 s, a signature 23.1 to 22.5 s.
+
+**Tests:** all 16 runs of the suite pass with everything built by gcc68k, and the log search is clean. The
+strict-alignment check is clean with both compilers.
+
+**Do GCC's bugs affect our current build? Not that we can show.** Method: a third compiler, stock plus only the
+bug fixes that apply without the optimizations (patches 03, 05, 06, 13, 16, 22, 31, 32), and a comparison of every
+function's code with the stock build's:
+
+| | functions | changed by the fixes |
+| --- | --- | --- |
+| kernel with networking | 14,279 | 14 |
+| BusyBox | 849 | 2 |
+| C library | 1,435 | 1 |
+| Dropbear client | 867 | 2 |
+| our own programs, `dropbearkey` | | none |
+
+All 19 were read, and none is wrong in the stock build. Most swap operands or registers. `mfp_irq_unmask`,
+`__show_mem` and `__skb_flow_dissect` use `bset` with a register on a byte, which is only wrong for bit numbers
+above 7, and theirs never are. `__change_pid` and Dropbear's `ed25519_sign` have a loop that is only wrong
+above 2^31 rounds. libtommath's `mp_from_ubin` keeps a pointer over a `realloc`, and updates it each time. So v0.1.0
+needs no repair. Limit: patches 15, 17 and 23 need the optimizations and could not be checked this way.
+
+**KUnit:** in group 2 the two compilers differ in one suite, `stackinit`: two failures with gcc68k. The test
+expects the same stack position in two calls, which GCC does not promise; with `-fno-defer-pop` for that file
+both give 99 passed, 0 failed. `kunit_platform_device` fails with both.
+
 ## Acceptance criteria
 
 - **Switchable:** one setting picks the compiler for the whole build (kernels, loaders, C library, BusyBox,

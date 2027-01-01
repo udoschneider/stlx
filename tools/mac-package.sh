@@ -17,8 +17,9 @@
 # 2 usage.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-rel=$here/build/release
-out=$here/build/dist
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+rel=$bld/release
+out=$bld/dist
 while getopts "r:o:h" opt; do
   case $opt in
     r) rel=$OPTARG ;; o) out=$OPTARG ;;
@@ -31,6 +32,7 @@ for f in "$rel/disk.img" "$rel/VMLINUX.BIN" "$rel/NETLINUX.BIN" "$rel/README.TXT
   [ -f "$f" ] || { echo "mac-package: no $f (tools/build-all.sh, tools/fetch-emutos.sh)" >&2; exit 1; }
 done
 version=$(cd "$here" && git describe --always --dirty --tags 2>/dev/null) || version=unknown
+[ "${STLX_CC:-stock}" = stock ] || version=$version-$STLX_CC
 name=stlx-mac-$version
 stage=$(mktemp -d) || exit 1
 trap 'rm -rf "$stage"' EXIT

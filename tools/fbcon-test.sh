@@ -37,7 +37,8 @@
 # back changed). A kernel panic in any run is that run's failure code.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=$here/build/fbcon-test
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+dir=$bld/fbcon-test
 opts="cpu=16 cache=on"
 quick=
 while getopts "d:o:qh" opt; do
@@ -48,10 +49,10 @@ while getopts "d:o:qh" opt; do
   esac
 done
 
-kernel=$here/build/kbuild-st/vmlinux.bin
-coninit=$here/build/userland/coninit
-sysmap=$here/build/kbuild-st/System.map
-for f in "$kernel" "$coninit" "$sysmap" "$here/build/loader/LINUX.TTP"; do
+kernel=$bld/kbuild-st/vmlinux.bin
+coninit=$bld/userland/coninit
+sysmap=$bld/kbuild-st/System.map
+for f in "$kernel" "$coninit" "$sysmap" "$bld/loader/LINUX.TTP"; do
   [ -f "$f" ] || { echo "missing $f (tools/kbuild.sh, tools/ttpbuild.sh, tools/userbuild.sh)" >&2; exit 2; }
 done
 command -v cpio >/dev/null || { echo "cpio not found" >&2; exit 2; }

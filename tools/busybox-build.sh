@@ -38,10 +38,11 @@
 #                          (project/workflow/completed/20261204_busybox_userland.md)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
 ver=1.36.1
 sha=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
 srcdir=$here/build/busybox-src
-out=$here/build/busybox
+out=$bld/busybox
 stack_kb=16
 compare=
 frag=
@@ -91,8 +92,8 @@ build() { # output dir, extra fragment lines, "check" to verify every fragment l
   printf '%s\n' "$extra" > "$o/extra.frag"
   podman run --rm --userns=keep-id \
     -v "$srcdir/busybox-$ver:/src/busybox:ro" -v "$o:/out" \
-    -v stlx-xtools:/home/build/x-tools:ro -v "$here/userland:/userland:ro" \
-    -v "$here/tools:/tools:ro" -v "$here/build/uclibc/sysroot:/sysroot:ro" -e CROSS="$cross" -e STACK=$((stack_kb * 1024)) -e JOBS="$jobs" \
+    -v "$xtools":/home/build/x-tools:ro -v "$here/userland:/userland:ro" \
+    -v "$here/tools:/tools:ro" -v "$bld/uclibc/sysroot:/sysroot:ro" -e CROSS="$cross" -e STACK=$((stack_kb * 1024)) -e JOBS="$jobs" \
     "$image" bash -ec '
       command -v ${CROSS}gcc >/dev/null || { echo "${CROSS}gcc not found: build the toolchain first (docker/README.md)" >&2; exit 2; }
       cd /src/busybox
@@ -172,3 +173,4 @@ else
   printf 'ext2 paper check: %d text + 3 x %d block + 200 KB = %d KB > 1440 KB MemAvailable: fails on paper\n' "$text" "$block" $((need / 1024))
 fi
 } | tee "$out/report.txt"
+stamp_cc

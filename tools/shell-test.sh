@@ -50,10 +50,11 @@
 # both ran; results.txt is written for whatever ran.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=$here/build/shell-test
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+dir=$bld/shell-test
 variants="xip ext2"
 opts="cpu=16 cache=on"
-kernel=$here/build/kbuild-st/vmlinux.bin
+kernel=$bld/kbuild-st/vmlinux.bin
 quick=
 while getopts "d:v:o:k:qh" opt; do
   case $opt in
@@ -64,9 +65,9 @@ while getopts "d:v:o:k:qh" opt; do
   esac
 done
 
-ttp=$here/build/loader/LINUX.TTP
-bb=$here/build/busybox
-for f in "$kernel" "$ttp" "$bb/busybox" "$bb/busybox.links" "$bb/report.txt" "$here/build/userland/stlxinit"; do
+ttp=$bld/loader/LINUX.TTP
+bb=$bld/busybox
+for f in "$kernel" "$ttp" "$bb/busybox" "$bb/busybox.links" "$bb/report.txt" "$bld/userland/stlxinit"; do
   [ -f "$f" ] || { echo "missing $f (tools/kbuild.sh, tools/ttpbuild.sh, tools/busybox-build.sh, tools/userbuild.sh)" >&2; exit 2; }
 done
 if [[ " $variants " == *" ext2 "* ]] && ! grep -q "ext2 paper check:.*: pass" "$bb/report.txt"; then

@@ -31,9 +31,10 @@
 # key, and swaps the disk with hatari-option --disk-a.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
 fdir=
-rel=$here/build/release
-work=$here/build/floppy-test
+rel=$bld/release
+work=$bld/floppy-test
 ext=st
 vbls=60000
 while getopts "f:r:d:mn:h" opt; do
@@ -44,7 +45,7 @@ while getopts "f:r:d:mn:h" opt; do
   esac
 done
 if [ -z "$fdir" ]; then
-  set -- "$here"/build/dist/stlx-*-floppy
+  set -- "$bld"/dist/stlx-*-floppy
   [ $# -eq 1 ] && [ -d "$1" ] || { echo "floppy-test: expected one build/dist/stlx-*-floppy, found: $*; use -f" >&2; exit 1; }
   fdir=$1
 fi

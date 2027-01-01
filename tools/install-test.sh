@@ -60,7 +60,8 @@
 # remaining runs were skipped; results.txt in DIR lists every run's verdict.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=$here/build/install-test
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+dir=$bld/install-test
 opts="cpu=16 cache=on"
 runs="install boot2 boot3 interactive id extent marker redo xgm folder"
 while getopts "d:o:r:h" opt; do
@@ -71,10 +72,10 @@ while getopts "d:o:r:h" opt; do
   esac
 done
 
-kernel=$here/build/kbuild-st/vmlinux.bin
-ttp=$here/build/loader/LINUX.TTP
-for f in "$kernel" "$ttp" "$here/build/busybox/busybox" "$here/build/busybox-install/busybox" \
-         "$here/build/userland/stlxinit" "$here/build/userland/acsipart"; do
+kernel=$bld/kbuild-st/vmlinux.bin
+ttp=$bld/loader/LINUX.TTP
+for f in "$kernel" "$ttp" "$bld/busybox/busybox" "$bld/busybox-install/busybox" \
+         "$bld/userland/stlxinit" "$bld/userland/acsipart"; do
   [ -f "$f" ] || { echo "missing $f (tools/build-all.sh builds everything)" >&2; exit 1; }
 done
 boot=$here/tools/hatari-ttp-boot.sh

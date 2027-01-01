@@ -29,8 +29,9 @@
 # 16 KB differ or are short; 7 (-N) no answer from HOST.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=$here/build/slip-test machine=megaste clock=16 ram=4 opts="cpu=16 cache=on" floor=700 name=
-kernel=$here/build/kbuild-net/vmlinux.bin
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+dir=$bld/slip-test machine=megaste clock=16 ram=4 opts="cpu=16 cache=on" floor=700 name=
+kernel=$bld/kbuild-net/vmlinux.bin
 while getopts "d:m:c:r:o:k:f:N:h" opt; do
   case $opt in
     d) dir=$OPTARG ;; m) machine=$OPTARG ;; c) clock=$OPTARG ;; r) ram=$OPTARG ;;
@@ -39,8 +40,8 @@ while getopts "d:m:c:r:o:k:f:N:h" opt; do
     *) exit 2 ;;
   esac
 done
-ttp=$here/build/loader/LINUX.TTP
-for f in "$kernel" "$ttp" "$here/build/userland/slipup" "$here/build/userland/sliphold" "$here/build/userland/rootinit"; do
+ttp=$bld/loader/LINUX.TTP
+for f in "$kernel" "$ttp" "$bld/userland/slipup" "$bld/userland/sliphold" "$bld/userland/rootinit"; do
   [ -f "$f" ] || { echo "missing $f (tools/kbuild.sh, tools/ttpbuild.sh, tools/userbuild.sh)" >&2; exit 2; }
 done
 mkdir -p "$dir" && dir=$(cd "$dir" && pwd) || exit 2
@@ -53,7 +54,7 @@ rm -rf "$dir/boot" && mkdir -p "$dir/boot" || exit 2
 cp "$ttp" "$dir/boot/LINUX.TTP" && cp "$kernel" "$dir/boot/VMLINUX.BIN" || exit 2
 printf '#Z 01 C:\\LINUX.TTP@\r\n' > "$dir/boot/EMUDESK.INF"
 "$here/tools/mkroot.sh" -e "$dir" > "$dir/stage.txt" || exit 2
-cp "$here/build/userland/rootinit" "$dir/root/rootinit" && chmod 755 "$dir/root/rootinit" || exit 2
+cp "$bld/userland/rootinit" "$dir/root/rootinit" && chmod 755 "$dir/root/rootinit" || exit 2
 
 # the listener: takes one line, answers with one, keeps both in listen.log
 rm -f "$dir/port" "$dir/listen.log"

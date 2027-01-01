@@ -17,9 +17,10 @@
 # sha256 pinned below (downloads.uclibc-ng.org's .sha256, 2026-12-27).
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
 ver=1.0.54
 sha=d1ecf65cc2217dd4118a4dafc1abf27c585b5cb578f3bd7991fc640b79643ff2
-out=$here/build/uclibc
+out=$bld/uclibc
 force=
 while getopts "fh" opt; do
   case $opt in
@@ -42,7 +43,7 @@ if ! podman image exists "$image"; then
   echo "building container image $image (once; builds crosstool-ng)"
   podman build -t "$image" "$here/docker"
 fi
-podman run --rm --userns=keep-id -v "$out:/out" -v stlx-xtools:/home/build/x-tools:ro \
+podman run --rm --userns=keep-id -v "$out:/out" -v "$xtools":/home/build/x-tools:ro \
   -e CROSS="$cross" -e VER="$ver" -e JOBS="${JOBS:-$(nproc)}" "$image" bash -ec '
     SYS=$(${CROSS}gcc -print-sysroot)
     [ -f "$SYS/usr/include/bits/uClibc_config.h" ] || { echo "no toolchain (docker/README.md)" >&2; exit 2; }
@@ -74,3 +75,4 @@ CFG
     touch /out/sysroot/.stlx-$VER
   '
 echo "uClibc-ng $ver without threads installed in $out/sysroot"
+stamp_cc

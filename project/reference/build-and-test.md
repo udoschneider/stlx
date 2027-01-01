@@ -41,6 +41,26 @@ tools/fetch-emutos.sh       # the ROM for Hatari, once
 
 `tools/userbuild.sh` and `tools/busybox-build.sh` build the C library themselves if it is missing.
 
+### The second compiler
+
+`STLX_CC=gcc68k` in front of a script builds or tests with joolzg's patches for the 68000 in GCC. Without it
+nothing changes: releases use the stock compiler.
+
+```sh
+tools/toolchain-build.sh gcc68k          # once, about 25 minutes
+STLX_CC=gcc68k tools/build-all.sh        # everything, into build/gcc68k/
+STLX_CC=gcc68k tools/release-test.sh     # a test of that build
+```
+
+- `tools/cc.sh` is the whole switch: it sets the podman volume and the output directory. Every script that builds
+  or tests sources it, so the two compilers' files never mix. The kernel source, the downloaded
+  BusyBox source and EmuTOS are shared.
+- **Which compiler made this?** `COMPILER` in the output directory, `COMPILER.txt` in the release, and the
+  kernel's own `Linux version` line. Packages get `-gcc68k` in their names.
+- A newer version of the patches: change `docker/gcc68k/COMMIT` and `SHA256SUMS`, then
+  `tools/toolchain-build.sh -f gcc68k` and all tests.
+- To compare two compilers: `tools/speed-test.sh` and `tools/kunit-test.sh`.
+
 ### The C library
 
 The toolchain comes with a uClibc-ng that has threads. Programs don't link against that one:
@@ -117,6 +137,8 @@ running at once.
 | `tools/shell-test.sh` | the shell on both roots, at 16 and 8 MHz | 4 min |
 | `tools/acsi-root-test.sh` | the root on an ACSI disk survives a reboot | |
 | `tools/fbcon-test.sh` | the screen and the keyboard | |
+| `tools/speed-test.sh` | nothing: it measures boot, programs, pipelines, file reading and the screen in the ST's own time | 25 s |
+| `tools/kunit-test.sh 1`, `2` | the kernel's own tests, to compare two compilers | up to 35 min each |
 
 ### Which kernel a test boots
 

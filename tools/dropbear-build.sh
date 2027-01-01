@@ -23,10 +23,11 @@
 # has Load-to-Ram set.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
 ver=2026.95
 sha=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36
 stack=16384
-out=$here/build/dropbear
+out=$bld/dropbear
 force= host=
 while getopts "fHh" opt; do
   case $opt in
@@ -49,8 +50,8 @@ if [ -z "$force$host" ] && [ "$(cat "$out/built" 2>/dev/null)" = "$key" ] && [ -
   exit 0
 fi
 [ -n "$host" ] || rm -f "$out/built"
-podman run --rm --network none --userns=keep-id -v "$out:/out" -v stlx-xtools:/home/build/x-tools:ro \
-  -v "$here/userland/dropbear:/dropbear:ro" -v "$here/build/uclibc/sysroot:/sysroot:ro" \
+podman run --rm --network none --userns=keep-id -v "$out:/out" -v "$xtools":/home/build/x-tools:ro \
+  -v "$here/userland/dropbear:/dropbear:ro" -v "$bld/uclibc/sysroot:/sysroot:ro" \
   -e CROSS="$cross" -e VER="$ver" -e STACK="$stack" -e HOST="$host" -e JOBS="${JOBS:-$(nproc)}" "$image" bash -ec '
     w=/out/build${HOST:+-host}
     rm -rf $w && mkdir $w && cd $w
@@ -93,3 +94,4 @@ podman run --rm --network none --userns=keep-id -v "$out:/out" -v stlx-xtools:/h
     cp LICENSE /out/LICENSE
   '
 [ -n "$host" ] || echo "$key" > "$out/built"
+stamp_cc

@@ -25,12 +25,19 @@ The image holds two compilers:
   much memory in every process. Build the toolchain once:
 
 ```sh
-podman volume create stlx-xtools; podman volume create stlx-src
-podman run --rm --userns=keep-id -v stlx-xtools:/home/build/x-tools -v stlx-src:/home/build/src \
-  -v "$PWD/build/toolchain-work:/home/build/work" -v "$PWD/docker:/scripts:ro" \
-  stlx-build /scripts/build-toolchain.sh
+tools/toolchain-build.sh          # about 20 minutes, into the volume stlx-xtools
 ```
 
 `--userns=keep-id` makes the container's `build` user your own uid, so files
 written to mounted directories stay yours. `patches/` holds the gcc patch the
 toolchain build applies (`-mstrict-align` honoured for uClinux).
+
+## A second compiler: gcc68k
+
+`tools/toolchain-build.sh gcc68k` builds the same toolchain with
+[joolzg's patches](https://github.com/joolzg/gcc-68k) for the 68000 on top: smaller and faster code, and
+fixes for bugs of GCC. It goes into its own volume, `stlx-xtools-gcc68k`. The patches are fetched at the
+commit in `gcc68k/COMMIT` and checked against `gcc68k/SHA256SUMS`; they are not in this repository.
+
+`STLX_CC=gcc68k` in front of any build or test script uses it. How the switch works and how the two compare:
+`project/reference/build-and-test.md` § "The second compiler".

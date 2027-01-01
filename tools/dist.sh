@@ -41,8 +41,9 @@
 # every file with the release directory.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-rel=$here/build/release
-out=$here/build/dist
+. "$here/tools/cc.sh"   # $bld and $xtools: which compiler
+rel=$bld/release
+out=$bld/dist
 while getopts "r:o:h" opt; do
   case $opt in
     r) rel=$OPTARG ;; o) out=$OPTARG ;;
@@ -63,6 +64,7 @@ log=$out/dist.log
 : > "$log"
 fail() { echo "dist: $*; the log is $log, its tail:" >&2; tail -n 15 "$log" >&2; exit 1; }
 version=$(cd "$here" && git describe --always --dirty --tags 2>/dev/null) || version=unknown
+[ "${STLX_CC:-stock}" = stock ] || version=$version-$STLX_CC   # never mistaken for a release
 
 # the container with arj and lhasa; an image built before they were added
 # to the Dockerfile is rebuilt (the toolchain layers are cached)
@@ -93,7 +95,7 @@ echo "$unarj_ttp_sha  $udir/pkg/unarj.ttp" | sha256sum -c --quiet - || fail "che
 echo "$unarj_txt_sha  $udir/pkg/unarj.txt" | sha256sum -c --quiet - || fail "checksum mismatch on unarj.txt"
 
 # ---- the staging directory: the release's files ------------------------------------
-stage=$here/build/dist-stage
+stage=$bld/dist-stage
 rm -rf "$stage" && mkdir -p "$stage" || exit 1
 for f in $files; do cp "$rel/$f" "$stage/$f" || exit 1; done
 printf '%s\r\n' "$version" > "$stage/VERSION.TXT"
@@ -126,7 +128,7 @@ reserve=0
 for f in "$fdir"/disk1/*; do reserve=$(( reserve + $(round "$(stat -c %s "$f")") )); done
 vol=$(( free - cluster ))      # a volume's own cluster rounding stays inside the image
 
-voldir=$here/build/dist-volumes
+voldir=$bld/dist-volumes
 rm -rf "$voldir" && mkdir -p "$voldir" || exit 1
 # -e: no paths; -y: no questions (the next-volume one included); -2d: headers
 # an ARJ 2.41 reader takes; -jm: best compression; -v/-vr: the volume size and
